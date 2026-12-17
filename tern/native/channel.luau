@@ -105,8 +105,10 @@ return function(native: boolean, receive, open)
 	local function publish(message)
 		local batch = readBatch(outbox, false) or {}
 		local prev = batch[#batch]
-		if message.op == "update" and type(prev) == "table" and prev.op == "update" and prev.id == message.id and prev.token == message.token then
-			batch[#batch] = message
+		-- An update queued before the mount is consumed is the initial model.
+		if message.op == "update" and type(prev) == "table" and (prev.op == "mount" or prev.op == "update")
+			and prev.id == message.id and prev.token == message.token then
+			prev.model = message.model
 		else
 			table.insert(batch, message)
 		end

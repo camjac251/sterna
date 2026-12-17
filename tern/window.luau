@@ -3301,9 +3301,15 @@ local function railEvent(ev, cx: WindowCx)
 end
 
 tern.command({ id = "sidebar", title = "Sterna: Toggle session sidebar", icon = "users", keys = { "ctrl+alt+e" }, run = function(cx)
+	local function flush()
+		-- The companion can reload independently. Its normal poll still drains queued messages.
+		local ok, err = pcall(function() cx.actions:run("plugin.sterna-native.flush") end)
+		if not ok then tern.log.debug("sterna: sidebar dispatch", err) end
+	end
 	if rail then
 		rail = nil
 		mounts.unmount("rail")
+		flush()
 		return
 	end
 	if not mounts.active() then
@@ -3321,6 +3327,7 @@ tern.command({ id = "sidebar", title = "Sterna: Toggle session sidebar", icon = 
 	})
 	rail = {}
 	refreshRail(cx)
+	flush()
 	publishPanes(cx)
 end })
 

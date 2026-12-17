@@ -503,8 +503,9 @@ local store = {
 	diskSearches = {} :: { [string]: { running: boolean, rows: { any }, searched: number, more: boolean, error: string? } },
 	scanning = false,
 	summarySig = "",
-	-- A persisted preview is an unknown signature until the first window lease scan.
-	sidebarSig = if tern.kv.get("sidebarRows") ~= nil then "" else nil,
+	-- Keep the list ready for the first frame, but only publish prompts and recaps while open.
+	sidebarSig = nil :: string?,
+	sidebarOpen = false,
 	sidebarDirty = true,
 	openSig = "",
 	lastGoto = nil :: any,
@@ -1591,14 +1592,14 @@ local function modelName(model: any): string
 	return (string.gsub(m, "^claude%-", ""))
 end
 
-function store:sidebarRows(): { any }
+function store:sidebarRows(open: boolean): { any }
 	local agentRows = tern.json.array()
-	local showRecaps = setting("sidebarRecaps")
+	local showRecaps = open and setting("sidebarRecaps")
 	for _, a in liveAgents() do
 		local pane = self:agentPane(a)
 		if not pane then continue end
 		local title = oneLine(a.windowTitle)
-		if title == "" then title = oneLine(a.lastPrompt) end
+		if open and title == "" then title = oneLine(a.lastPrompt) end
 		local row = {
 			title = if title ~= "" then clip(title, 96) else str(a.provider), folder = cwdLabel(a.cwd),
 			state = str(a.state), pane = pane,
@@ -1630,16 +1631,17 @@ function store:sidebarRows(): { any }
 	return agentRows
 end
 
-function store:publishSidebar(wanted: boolean)
-	if not self.sidebarDirty and wanted == (self.sidebarSig ~= nil) then return end
-	local rows = if wanted then self:sidebarRows() else nil
-	local sig = if rows then tern.json.encode(rows) else nil
+function store:publishSidebar(open: boolean)
+	if not self.sidebarDirty and open == self.sidebarOpen then return end
+	local rows = self:sidebarRows(open)
+	local sig = tern.json.encode(rows)
 	if sig ~= self.sidebarSig then
 		local revision = tonumber(tern.kv.get("sidebarRevision")) or 0
 		tern.kv.set("sidebarRows", rows)
 		tern.kv.set("sidebarRevision", revision + 1)
 		self.sidebarSig = sig
 	end
+	self.sidebarOpen = open
 	self.sidebarDirty = false
 end
 
@@ -1742,8 +1744,11 @@ local function scanAgents()
 			-- Not again on every poll: a sweep that fails is a Python process each time.
 			store.scanRetryAt = os.clock() + 60
 			tern.log.warn("sterna: agent sweep failed", firstLine(res.stderr))
+		else
+			-- A cold start has no saved list. Publish the first sweep as soon as it finishes.
+			store:refreshAgents()
+			store:publishSidebar(store.sidebarOpen)
 		end
-		store.agentsRaw = "" -- reread
 	end)
 end
 
@@ -2089,6 +2094,13 @@ local function noteAgents()
 	end
 end
 
+function store:refreshAgents()
+	if not readAgents() then return end
+	noteAgents()
+	publishSummary()
+	renderAll()
+end
+
 -- `pane_exited` reaches only this half, which also runs with no window open.
 -- A job can end right after its `add`, and its one event must not be lost
 -- (jobEvent). A pane ending with its job sends both events; the CLI took the
@@ -2419,15 +2431,15 @@ local function tick()
 			if store.askLabels then
 				store.askLabels()
 			end
-			if readAgents() then
-				noteAgents()
-				publishSummary()
-				renderAll()
-			end
+		end
+		if ticks == 1 or ticks % 4 == 0 then
+			store:refreshAgents()
 			local updated = if type(store.agents) == "table" then tonumber(val(store.agents.updatedAt)) else nil
 			if not updated or os.time() * 1000 - updated > AGENTS_STALE_MS then
 				scanAgents()
 			end
+		end
+		if ticks % 4 == 0 then
 			reconcilePanes()
 			-- Another writer (the omp extension, tern-awui) may have queued a window
 			-- action. While another daemon ticks, the outbox is its business, bar the
@@ -4461,12 +4473,12 @@ tern.block.define("dashboard", {
 		elseif type(saved) ~= "table" and args[2] == "settings" then
 			b.settings = prefs.new(cx, args[3])
 		end
+		store:refreshAgents()
 		blocks[cx.pane] = b
 		publishOpen()
 		if not store.usage then
 			readUsageCache()
 		end
-		readAgents()
 		return b
 	end,
 

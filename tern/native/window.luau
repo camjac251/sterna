@@ -115,6 +115,12 @@ local function receive(msg)
 end
 local _
 send, _, drain = require("./channel")(true, receive, mounted)
+-- Internal action: deliver the first frame without waiting for the idle channel poll.
+tern.command({
+	id = "flush", title = "Sterna: Flush sidebar updates",
+	available = function() return false end,
+	run = drain,
+})
 tern.on("focus", function(ev, cx)
 	if not rail then return end
 	drain(cx)

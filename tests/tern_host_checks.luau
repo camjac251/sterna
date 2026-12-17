@@ -12,6 +12,7 @@ do (function()
 		store.scanning, store.scanRetryAt, store.waitingRaw = false, 0, ""
 		store.agents, store.agentsRaw, store.waitingAgents = nil, "", ""
 		store.summarySig, store.sidebarSig, store.sidebarDirty = "", nil, true
+		store.sidebarOpen = false
 		store.helperSeq += 1
 		prefs.noteDetected({ detected = {} }, store.helperSeq)
 		store.detected, store.fetching, store.fetchQueued, store.usage = nil, false, nil, nil
@@ -38,6 +39,33 @@ do (function()
 		assert(rows[3].session == "old" and rows[4].session == "unknown")
 	end)
 
+	check("the first host tick offers sorted agents before any sidebar opens", function()
+		fresh()
+		fake.files[AGENTS_FILE] = fake.json({ updatedAt = os.time() * 1000, agents = {
+			{ host = "tern", ternPane = 1, sessionId = "a", state = "idle", windowTitle = "First", stateChangedAt = 10 },
+			{ host = "tern", ternPane = 2, sessionId = "b", state = "working", windowTitle = "Latest", stateChangedAt = 20,
+				cwd = "/src/app", recap = "Private recap" },
+		} })
+		ticks = 0
+		tick()
+		local rows = fake.kv.sidebarRows
+		assert(#rows == 2 and rows[1].title == "Latest" and rows[1].folder == "app" and rows[1].state == "working")
+		assert(not rows[1].summary and rows[2].title == "First")
+		assert(#fake.runsOf("sterna_agents.py") == 0, "fresh data started a second scan")
+	end)
+
+	check("a cold scan supplies an open sidebar without another host tick", function()
+		fresh()
+		fake.kv.waitingPanes = { w = { at = os.clock(), sidebar = true } }
+		ticks = 0
+		tick()
+		fake.files[AGENTS_FILE] = fake.json({ agents = {
+			{ host = "tern", ternPane = 3, sessionId = "a", state = "idle", windowTitle = "New", recap = "Ready" },
+		} })
+		assert(not fake.answer(fake.runsOf("sterna_agents.py")[1], { status = 0 }))
+		assert(fake.kv.sidebarRows[1].title == "New" and fake.kv.sidebarRows[1].summary == "Ready")
+	end)
+
 	check("sidebar previews follow the last live window lease, independently of dashboard counts", function()
 		fresh()
 		local windows = {
@@ -48,7 +76,8 @@ do (function()
 		fake.kv.waitingPanes = windows
 		local agent = { host = "tern", ternPane = 1, sessionId = "s", state = "idle", lastPrompt = string.rep("x", 130) }
 		scan({ agent })
-		assert(fake.kv.sidebarRows == nil and fake.kv.summary.agentRows == nil and fake.kv.summary.counts.idle == 1)
+		assert(fake.kv.summary.agentRows == nil and fake.kv.summary.counts.idle == 1)
+		assert(fake.kv.sidebarRows[1].pane == 1 and not string.find(tern.json.encode(fake.kv.sidebarRows), "xxxx", 1, true))
 		windows.first = { at = os.clock(), sidebar = true }
 		tick()
 		local row = fake.kv.sidebarRows[1]
@@ -63,7 +92,7 @@ do (function()
 		assert(fake.kv.sidebarRows[1].summary == "Last prompt: " .. agent.lastPrompt and fake.kv.sidebarRevision ~= revision)
 		windows.second.at = os.clock() - 31
 		tick()
-		assert(fake.kv.sidebarRows == nil, "previews remained after the last sidebar expired")
+		assert(fake.kv.sidebarRows[1].title == "Another title" and not fake.kv.sidebarRows[1].summary)
 	end)
 
 	check("colliding pane numbers only match this daemon's agents in the sidebar and set-aside", function()
