@@ -1303,6 +1303,7 @@ export default function (pi) {
 	let closeAfterTurn: string | undefined; // the session to close once the turn writing its described check ends
 	let closeAfterCheck: { session: string; wait: string } | undefined; // the described check whose writing closes the session
 	let menuSeq = 0; // the last menu request seen
+	let renameSeq = 0; // unlike menus, the sequence is process-wide: do not replay on session switches
 	let activatedAt = 0; // in whole seconds, as a request's time has no finer ones
 	let unwatchMoves; // ends the subscription to omp's notices of a session moved to a new file
 	let movesManager; // the SessionManager unwatchMoves listens to
@@ -1407,6 +1408,17 @@ export default function (pi) {
 		if (at >= activatedAt && Date.now() - at < MENU_REQUEST_MS) void openMenu(ctx);
 	}
 
+	function answerRenameRequest(view) {
+		const request = view.rename_requests?.[sessionId];
+		if (!request || request.pid !== process.pid || String(request.pane) !== process.env.TERN_PANE) return;
+		if (!Number.isSafeInteger(request.seq) || request.seq <= renameSeq) return;
+		renameSeq = request.seq;
+		const at = Date.parse(request.at);
+		if (at >= activatedAt && Date.now() - at < MENU_REQUEST_MS && ctx.sessionManager.getSessionId() === sessionId) {
+			pi.events.emit("sterna:rename-auto", { sessionId, ctx });
+		}
+	}
+
 	/** Applies a view; one without `sessions` is a failed tick's health alone, and the row stays as it was. */
 	function applyView(view) {
 		if (!view || !ctx) return;
@@ -1424,6 +1436,7 @@ export default function (pi) {
 		waits = ownSession?.waits ?? [];
 		drawRow();
 		if (ownSession?.prompts_queued > 0) void claimPrompts();
+		answerRenameRequest(view);
 		answerMenuRequest(view);
 	}
 
@@ -1600,8 +1613,9 @@ export default function (pi) {
 		const move = moves[0];
 		const moveArgs = move ? ["--moved-from", move.from, "--move-reason", move.reason] : [];
 		const activity = activityArgs();
+		const features = pane && pi.events?.hasListeners("sterna:rename-auto") ? "menu,activity,rename-auto" : "menu,activity";
 		// The pid tells sterna_agents.py which session this omp writes, in any terminal.
-		const beat = cli(["heartbeat", "--session", sessionId, ...(pane ? ["--pane", pane] : []), "--pid", String(process.pid), "--features", "menu,activity", ...activity, ...moveArgs]).then(
+		const beat = cli(["heartbeat", "--session", sessionId, ...(pane ? ["--pane", pane] : []), "--pid", String(process.pid), "--features", features, ...activity, ...moveArgs]).then(
 			(answer) => {
 				reported = activity.join(" ");
 				return answer;

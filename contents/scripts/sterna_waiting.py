@@ -188,6 +188,7 @@ FEATURE_MENU = "menu"
 # The extension heartbeats each time a turn or omp's own work starts or ends
 # (`cmd_heartbeat`), so its last report is what runs now.
 FEATURE_ACTIVITY = "activity"
+FEATURE_RENAME_AUTO = "rename-auto"
 # The set-aside items both menus show (the omp extension reads it too).
 MENU_PATH = Path(__file__).resolve().with_name("waiting_menu.json")
 MENU_TARGETS = ("session", "pane")
@@ -363,7 +364,7 @@ def _empty_state() -> dict:
         "version": STATE_VERSION, "wait_seq": 0, "action_seq": 0, "boot_id": "",
         "sessions": {}, "panes": {}, "actions": [], "extensions": {},
         "extension_features": {}, "extension_panes": {}, "extension_pids": {}, "extension_activity": {},
-        "menu_seq": 0, "menu_requests": {},
+        "menu_seq": 0, "menu_requests": {}, "rename_seq": 0, "rename_requests": {},
         # Counts saves, for waiting.stamp.
         "save_seq": 0,
     }
@@ -2093,11 +2094,15 @@ def _extension_lost(state: dict, record: dict, now: datetime) -> bool:
     )
 
 
+def _request_fresh(request: dict, stamp: float) -> bool:
+    return 0 <= stamp - _stamp(request["at"]) < MENU_REQUEST_FRESH_S
+
+
 def _fresh_menu_requests(state: dict, now: datetime) -> dict:
     stamp = now.timestamp()
     return {
         session: request for session, request in state["menu_requests"].items()
-        if 0 <= stamp - _stamp(request["at"]) < MENU_REQUEST_FRESH_S
+        if _request_fresh(request, stamp)
     }
 
 
@@ -3859,6 +3864,7 @@ def _housekeeping(
         for session in [session for session in known if session not in state["extensions"]]:
             del known[session]
     state["menu_requests"] = _fresh_menu_requests(state, now)
+    state["rename_requests"] = _fresh_rename_requests(state, agents, now)
     for record in state["sessions"].values():
         _remember_tern_session(record, agents)
     pins = set(omp.pins())
@@ -4577,14 +4583,36 @@ def _reported_session(state: dict, agents: Agents, pane: int, now: datetime) -> 
     ), None)
 
 
+def _rename_pid(state: dict, session: str) -> int | None:
+    if FEATURE_RENAME_AUTO in state["extension_features"].get(session, ()):
+        return state["extension_pids"].get(session)
+    return None
+
+
+def _can_rename(state: dict, agents: Agents, now: datetime, session: str, pane: int, pid: int) -> bool:
+    return _reported_pane(state, agents, session, now) == pane and _rename_pid(state, session) == pid
+
+
+def _fresh_rename_requests(state: dict, agents: Agents, now: datetime) -> dict:
+    stamp = now.timestamp()
+    return {
+        session: request for session, request in state["rename_requests"].items()
+        if _request_fresh(request, stamp)
+        and _can_rename(state, agents, now, session, request["pane"], request["pid"])
+    }
+
+
 def _extension_panes(state: dict, agents: Agents, now: datetime) -> dict:
-    """By pane: which session's extension runs there, and whether it has the menu."""
+    """By pane: which session's extension runs there and what it can do."""
     panes = {}
     for session in state["extension_panes"]:
         pane = _reported_pane(state, agents, session, now)
         if pane is not None:
             features = state["extension_features"].get(session, ())
             panes[str(pane)] = {"session": session, "menu": FEATURE_MENU in features}
+            pid = _rename_pid(state, session)
+            if pid is not None:
+                panes[str(pane)]["rename_pid"] = pid
     return panes
 
 
@@ -4854,6 +4882,7 @@ def _build_view(
     return {
         "ok": True, "now": _iso(now), "counts": counts, "sessions": sessions, "panes": panes,
         "menu_requests": _fresh_menu_requests(state, now),
+        "rename_requests": _fresh_rename_requests(state, agents, now),
         "extension_panes": _extension_panes(state, agents, now),
         "health": _health(state, now, "; ".join(errors) or None, ticked),
     }
@@ -5928,6 +5957,8 @@ def _move_session(state: dict, old: str, new: str, omp: Omp, now: datetime) -> N
     CLI keeps under `old` goes with it. A record `new` already has stays, and so
     does `old`'s, beside it, less the open waits `new` also has: the agent set
     those up again, and both would fire. Running it again changes nothing."""
+    # A title click targets the original session, even when its waits move.
+    state["rename_requests"].pop(old, None)
     record = state["sessions"].get(old)
     if record is None:
         return
@@ -6003,6 +6034,10 @@ def _hand_over(state: dict, agents: Agents, omp: Omp, now: datetime) -> None:
 
 def cmd_heartbeat(args: argparse.Namespace) -> dict:
     features = _comma_list(args.features or "")
+    # Menu and process tracking remember a missing pane or pid. A title click
+    # needs both from the same heartbeat, never a pair assembled from two.
+    if (args.pane is None or args.pid is None) and FEATURE_RENAME_AUTO in features:
+        features = [feature for feature in features if feature != FEATURE_RENAME_AUTO]
     if (args.moved_from is None) != (args.move_reason is None):
         raise BadInput("--moved-from and --move-reason go together")
     if args.moved_from == args.session:
@@ -6037,6 +6072,8 @@ def cmd_heartbeat(args: argparse.Namespace) -> dict:
             pids = state["extension_pids"]
             state["extension_pids"] = {session: pid for session, pid in pids.items() if pid != args.pid}
             state["extension_pids"][args.session] = args.pid
+        if state["rename_requests"]:
+            state["rename_requests"] = _fresh_rename_requests(state, agents, now)
         record = state["sessions"].get(args.session)
         if record:
             _back_early(state, record, agents, now)
@@ -6066,6 +6103,21 @@ def cmd_menu_request(args: argparse.Namespace) -> dict:
         state["menu_seq"] += 1
         state["menu_requests"][session] = {"seq": state["menu_seq"], "at": _iso(now)}
         return {"ok": True, "menu": True, "session": session, "view": _publish(state, now, agents)}
+
+
+def cmd_rename_request(args: argparse.Namespace) -> dict:
+    agents = _read_agents()
+
+    def apply(state: dict, now: datetime) -> dict:
+        if not _can_rename(state, agents, now, args.session, args.pane, args.pid):
+            raise BadInput("no matching omp extension can regenerate the title in this pane")
+        state["rename_seq"] += 1
+        state["rename_requests"][args.session] = {
+            "seq": state["rename_seq"], "at": _iso(now), "pid": args.pid, "pane": args.pane,
+        }
+        return {"rename": True, "session": args.session}
+
+    return _mutate(apply, agents=agents)
 
 
 def cmd_claim_prompts(args: argparse.Namespace) -> dict:
@@ -7091,6 +7143,11 @@ def _parser() -> argparse.ArgumentParser:
 
     menu_request = command("menu-request", cmd_menu_request)
     _add_target(menu_request)
+
+    rename = command("rename-request", cmd_rename_request)
+    rename.add_argument("--session", type=_session_arg, required=True)
+    rename.add_argument("--pane", type=_pane_arg, required=True)
+    rename.add_argument("--pid", type=_pid_arg, required=True)
 
     remove = command("remove", cmd_remove)
     _add_target(remove)

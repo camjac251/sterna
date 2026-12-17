@@ -2189,6 +2189,94 @@ class MenuRequestTests(Case):
         self.heartbeat(SID, "--pane", "52")
         self.assertEqual(list(self.run_cli("list")["extension_panes"]), ["52"])
 
+    RENAME_FEATURES = ("--features", "menu,activity,rename-auto")
+    RENAME_TARGET = ("--pane", "52", "--pid", "4242")
+
+    def rename(self, expect: int = 0) -> dict:
+        return self.run_cli("rename-request", "--session", SID, *self.RENAME_TARGET, expect=expect)
+
+    def test_title_click_reaches_only_the_requested_extension_without_opening_a_menu(self) -> None:
+        self.heartbeat(SID, *self.RENAME_TARGET, *self.RENAME_FEATURES)
+        self.heartbeat(OTHER, "--pane", "53", "--pid", "4343", *self.RENAME_FEATURES)
+        self.assertEqual(self.run_cli("list")["extension_panes"]["52"]["rename_pid"], 4242)
+        view = self.rename()["view"]
+        self.assertEqual(view["menu_requests"], {})
+        seq = view["rename_requests"][SID]["seq"]
+        self.assertIs(type(seq), int)
+        self.assertGreater(seq, 0)
+        expected = {SID: {"seq": seq, "at": self.clock.isoformat(), "pane": 52, "pid": 4242}}
+        written = json.loads((self.state_dir / "waiting_view.json").read_text())
+        self.assertEqual(written["rename_requests"], expected)
+        menu = self.request()["view"]
+        self.assertEqual(menu["rename_requests"], expected)
+        self.assertEqual(self.run_cli("list", "--session", SID)["rename_requests"], expected)
+        again = self.rename()["view"]
+        self.assertEqual(again["menu_requests"], menu["menu_requests"])
+        self.assertGreater(again["rename_requests"][SID]["seq"], seq)
+
+    def test_title_click_requires_all_three_matching_identifiers(self) -> None:
+        self.heartbeat(SID, *self.RENAME_TARGET, *self.RENAME_FEATURES)
+        for target in (
+            self.RENAME_TARGET, ("--session", SID, "--pid", "4242"), ("--session", SID, "--pane", "52"),
+            ("--session", OTHER, *self.RENAME_TARGET), ("--session", SID, "--pane", "53", "--pid", "4242"),
+            ("--session", SID, "--pane", "52", "--pid", "4343"),
+        ):
+            with self.subTest(target=target):
+                self.run_cli("rename-request", *target, expect=2)
+        self.assertEqual(self.run_cli("list")["rename_requests"], {})
+
+    def test_title_click_needs_a_fresh_heartbeat_with_the_feature_pane_and_pid_together(self) -> None:
+        for report in (
+            (*self.RENAME_TARGET, "--features", "menu,activity"),
+            ("--pane", "52", *self.RENAME_FEATURES), ("--pid", "4242", *self.RENAME_FEATURES),
+        ):
+            with self.subTest(report=report):
+                self.heartbeat(SID, *self.RENAME_TARGET, *self.RENAME_FEATURES)
+                self.heartbeat(SID, *report)
+                self.assertNotIn("rename_pid", self.run_cli("list")["extension_panes"]["52"])
+                self.rename(expect=2)
+        self.heartbeat(SID, *self.RENAME_TARGET, *self.RENAME_FEATURES)
+        self.advance(seconds=waiting.EXTENSION_FRESH_S + 1)
+        self.rename(expect=2)
+        self.assertEqual(self.run_cli("list")["extension_panes"], {})
+
+    def test_title_click_does_not_follow_a_restarted_process_or_a_moved_session(self) -> None:
+        self.add("--kind", "something", "--what", "review")
+        self.heartbeat(SID, *self.RENAME_TARGET, *self.RENAME_FEATURES)
+        self.rename()
+        self.heartbeat(SID, "--pane", "52", "--pid", "4343", *self.RENAME_FEATURES)
+        self.rename(expect=2)
+        self.assertEqual(self.run_cli("list")["rename_requests"], {})
+        self.heartbeat(SID, *self.RENAME_TARGET, *self.RENAME_FEATURES)
+        self.assertEqual(self.run_cli("list")["rename_requests"], {})
+        self.rename()
+        self.heartbeat(
+            OTHER, *self.RENAME_TARGET, *self.RENAME_FEATURES, "--moved-from", SID, "--move-reason", "replaced",
+        )
+        self.rename(expect=2)
+        self.assertEqual(self.run_cli("list", "--session", OTHER)["rename_requests"], {})
+
+    def test_title_click_expires_like_a_menu_click_without_reusing_its_sequence(self) -> None:
+        self.heartbeat(SID, *self.RENAME_TARGET, *self.RENAME_FEATURES)
+        first = self.rename()["view"]["rename_requests"][SID]
+        self.advance(seconds=14)
+        self.assertEqual(self.run_cli("list", "--session", SID)["rename_requests"], {SID: first})
+        self.advance(seconds=1)
+        self.assertEqual(self.run_cli("list", "--session", SID)["rename_requests"], {})
+        self.tick()
+        self.assertGreater(self.rename()["view"]["rename_requests"][SID]["seq"], first["seq"])
+
+    def test_title_click_preserves_a_menu_request_from_before_the_upgrade(self) -> None:
+        self.heartbeat(SID, *self.RENAME_TARGET, "--features", "menu,activity")
+        menu = self.request()["view"]["menu_requests"]
+        state = self.state()
+        del state["rename_seq"], state["rename_requests"]
+        (self.state_dir / "waiting.json").write_text(json.dumps(state))
+        self.heartbeat(SID, *self.RENAME_TARGET, *self.RENAME_FEATURES)
+        view = self.rename()["view"]
+        self.assertEqual(view["menu_requests"], menu)
+        self.assertIn(SID, view["rename_requests"])
+
 
 class ChainTests(Case):
     def test_clearing_the_status_activates_after(self) -> None:

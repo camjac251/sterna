@@ -54,6 +54,7 @@ function host(options = {}) {
     };
     const chain = new Proxy(function () {}, { get: () => chain, apply: () => chain });
     api.default({ zod: chain, logger: { debug(error, detail) { f.errors ??= []; f.errors.push(detail); } },
+        events: f.events,
         on(name, fn) { f.handlers[name] = fn; }, registerShortcut() {},
         registerCommand(name, spec) { f.command = spec; }, registerTool(spec) { f.tool = spec; },
         sendUserMessage(text) {
@@ -96,6 +97,29 @@ function host(options = {}) {
     f.end = () => f.handlers.session_shutdown();
     return f;
 }
+
+test("a sidebar rename runs only once in the owning omp, without sending a message", async () => {
+    const renamed = [];
+    const f = host({ pane: "52", events: {
+        hasListeners: name => name === "sterna:rename-auto",
+        emit: (name, data) => renamed.push([name, data.ctx.sessionManager.getSessionId()]),
+    } });
+    await f.start();
+    const request = { seq: 1, at: new Date().toISOString(), pane: 52, pid: process.pid };
+    const view = f.view;
+    f.view = () => ({ ...view(), rename_requests: { [f.id]: request } });
+    await f.fire(60000);
+    await f.fire(60000);
+    Object.assign(request, { seq: 2, pid: process.pid + 1 });
+    await f.fire(60000);
+    Object.assign(request, { seq: 3, pid: process.pid, pane: 53 });
+    await f.fire(60000);
+    Object.assign(request, { seq: 4, pane: 52, at: new Date(0).toISOString() });
+    await f.fire(60000);
+    f.end();
+    assert.deepEqual(renamed, [["sterna:rename-auto", f.id]]);
+    assert.deepEqual(f.sent, []);
+});
 
 test("generated extension consumer properties", async () => {
 for (let example = 0; example < 40; example++) {
