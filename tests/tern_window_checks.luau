@@ -179,7 +179,6 @@ do (function()
 		assert(stops() == 1 and closed, "the armed press did not stop the waits")
 	end)
 
-	fake.runChecks()
 	check("card_close_session: a closable session's card closes its pane; park only parks it", function()
 		fresh()
 		table.clear(cardLive)

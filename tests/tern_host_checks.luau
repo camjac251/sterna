@@ -533,7 +533,6 @@ do (function()
 		store.writeSetting("updateCheck", nil)
 	end)
 
-	fake.runChecks()
 	check("askLabels: only while an Agents list is open, idle omp rows once per turn, drawn after the title", function()
 		fresh()
 		store.labels, store.labelsAsked, store.labelsBusy, store.labelsOff = {}, {}, false, false

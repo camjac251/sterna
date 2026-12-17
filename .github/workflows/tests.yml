@@ -15,7 +15,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install dependencies
-        run: pacman -Syu --noconfirm --needed base-devel cmake python qt6-declarative kirigami kcmutils libplasma git bun luau
+        run: pacman -Syu --noconfirm --needed base-devel cmake python python-hypothesis qt6-declarative kirigami kcmutils libplasma git bun luau
       - uses: actions/checkout@v7
       # The container runs as root on a checkout the runner's user owns: git refuses it as dubious.
       - name: Trust the checkout
@@ -42,6 +42,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Install property test dependencies
+        run: python -m pip install hypothesis tzdata
       - name: Python and Darwin bridge tests
         run: |
           python -m py_compile contents/scripts/*.py
@@ -54,6 +56,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Install property test dependencies
+        run: python -m pip install hypothesis tzdata
       - name: Python tests
         shell: pwsh
         run: |

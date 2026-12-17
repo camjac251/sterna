@@ -27,6 +27,9 @@ class TernLuauTests(unittest.TestCase):
             (ROOT / "tern" / f"{half}.luau").read_text(encoding="utf-8"),
             (TESTS / f"tern_{half}_checks.luau").read_text(encoding="utf-8"),
         ]
+        parts.extend(path.read_text(encoding="utf-8")
+                     for path in sorted(TESTS.glob(f"tern_{half}_props_*.luau")))
+        parts.append("fake.runChecks()")
         # Where each part starts in the chunk, for the line numbers of an error.
         starts, line = [], 1
         for text in parts:

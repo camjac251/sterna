@@ -420,6 +420,9 @@ For the Plasma widget, see [KDE Plasma widget › Uninstall](docs/plasma.md#unin
 
 ## Development
 
+Install Hypothesis for the generated regression tests (`python -m pip install hypothesis tzdata`,
+or `python-hypothesis` on Arch, which already has the system timezone database).
+
 Build and test with `cmake -S . -B build -DSTERNA_BUILD_TESTS=ON`,
 `cmake --build build` and `ctest --test-dir build`, and run the Python tests
 with `python tests/run.py` (parallel, slowest tests first; `-j N` sets the

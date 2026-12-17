@@ -90,9 +90,11 @@ do
 		fake.runs = {}
 		fake.panes = {}
 		fake.logs = {}
+		fake.timers = {}
 	end
 	fake.reset()
 	fake.handlers = {}
+	fake.blocks = {}
 
 	-- The runs whose argv names `script`, oldest first.
 	function fake.runsOf(script: string): { any }
@@ -174,7 +176,14 @@ do
 			end,
 		},
 		log = { warn = log, error = log, info = log },
-		timer = function() end,
+		timer = function(delay: number, cb: any)
+			table.insert(fake.timers, { delay = delay, cb = cb })
+		end,
+		block = {
+			define = function(name: string, definition: any)
+				fake.blocks[name] = definition
+			end,
+		},
 		on = function(name: string, fn: any)
 			fake.handlers[name] = fn
 		end,
