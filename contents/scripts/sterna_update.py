@@ -294,7 +294,8 @@ def update_plan(latest: str, checkout: Path = CHECKOUT, fetch: bool = True) -> d
     where = _quote(checkout)
     merge = _then(f"git -C {where} fetch --tags origin", f"git -C {where} merge --ff-only {tag}")
     top = _git(checkout, "rev-parse", "--show-toplevel")
-    if top.returncode != 0 or not top.stdout.strip() or Path(top.stdout.strip()).resolve() != checkout.resolve():
+    top_path = top.stdout.removesuffix("\n")
+    if top.returncode != 0 or not top_path or Path(top_path).resolve() != checkout.resolve():
         return {"possible": False, "state": "outside",
                 "reason": f"{checkout} isn't a git checkout, so it can't update itself.",
                 "command": f"git clone {CLONE_URL}"}

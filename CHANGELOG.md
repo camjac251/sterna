@@ -15,6 +15,10 @@
 - The session card closes or parks a set-aside session as its close verdict allows.
 - The session card's Close when done closes a working set-aside session once its turn ends.
 
+### Fixes
+
+- Update commands work when the checkout path ends in a space.
+
 ## 2.0.1 (2026-12-10)
 
 ### Features
