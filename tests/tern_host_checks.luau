@@ -10,10 +10,75 @@ do (function()
 		store.paneStates, store.panesListed, store.waitingMemo = {}, false, nil
 		store.jobEventAt, store.paneGoneAt, store.jobPending = {}, {}, {}
 		store.scanning, store.scanRetryAt, store.waitingRaw = false, 0, ""
+		store.agents, store.agentsRaw, store.waitingAgents = nil, "", ""
+		store.summarySig, store.sidebarSig, store.sidebarDirty = "", nil, true
 		store.helperSeq += 1
 		prefs.noteDetected({ detected = {} }, store.helperSeq)
 		store.detected, store.fetching, store.fetchQueued, store.usage = nil, false, nil, nil
 	end
+
+	local function scan(agents: { any })
+		fake.files[AGENTS_FILE] = fake.json({ agents = agents, updatedAt = os.time() * 1000 })
+		ticks = 3
+		tick()
+	end
+
+	check("agent previews sort by conversation, not scan time or background tools", function()
+		fresh()
+		fake.kv.waitingPanes = { w = { at = os.clock(), sidebar = true } }
+		scan({
+			{ host = "tern", ternPane = 1, sessionId = "old", state = "working", updatedAt = 900, stateChangedAt = 800,
+				recent = { { role = "user", ts = 100 }, { role = "assistant", kind = "tools", ts = 700 } } },
+			{ host = "tern", ternPane = 2, sessionId = "unknown", state = "blocked" },
+			{ host = "tern", ternPane = 3, sessionId = "fallback", state = "idle", stateChangedAt = 200 },
+			{ host = "tern", ternPane = 4, sessionId = "reply", state = "idle", recent = { { role = "assistant", ts = 300 } } },
+		})
+		local rows = fake.kv.sidebarRows
+		assert(rows[1].session == "reply" and rows[2].session == "fallback")
+		assert(rows[3].session == "old" and rows[4].session == "unknown")
+	end)
+
+	check("sidebar previews follow the last live window lease, independently of dashboard counts", function()
+		fresh()
+		local windows = {
+			hidden = { at = os.clock(), sidebar = false },
+			stale = { at = os.clock() - 31, sidebar = true },
+			future = { at = os.clock() + 60, sidebar = true },
+		}
+		fake.kv.waitingPanes = windows
+		local agent = { host = "tern", ternPane = 1, sessionId = "s", state = "idle", lastPrompt = string.rep("x", 130) }
+		scan({ agent })
+		assert(fake.kv.sidebarRows == nil and fake.kv.summary.agentRows == nil and fake.kv.summary.counts.idle == 1)
+		windows.first = { at = os.clock(), sidebar = true }
+		tick()
+		local row = fake.kv.sidebarRows[1]
+		assert(row.title ~= agent.lastPrompt and row.summary == nil, "the clipped title repeated its prompt in the tooltip")
+		local revision = fake.kv.sidebarRevision
+		windows.second = { at = os.clock(), sidebar = true }
+		windows.first.sidebar = false
+		scan({ agent })
+		assert(fake.kv.sidebarRows and revision ~= nil and fake.kv.sidebarRevision == revision, "unchanged rows invalidated")
+		agent.windowTitle = "Another title"
+		scan({ agent })
+		assert(fake.kv.sidebarRows[1].summary == "Last prompt: " .. agent.lastPrompt and fake.kv.sidebarRevision ~= revision)
+		windows.second.at = os.clock() - 31
+		tick()
+		assert(fake.kv.sidebarRows == nil, "previews remained after the last sidebar expired")
+	end)
+
+	check("colliding pane numbers only match this daemon's agents in the sidebar and set-aside", function()
+		fresh("321-100")
+		fake.kv.waitingPanes = { w = { at = os.clock(), sidebar = true } }
+		local mine = { host = "tern", ternPane = 7, sessionId = "mine", state = "idle", ancestorPids = { 12, 321, 85 } }
+		local other = { host = "tern", ternPane = 7, sessionId = "other", state = "idle", ancestorPids = { 33, 3210, 85 } }
+		scan({ mine, other })
+		assert(fake.kv.summary.counts.idle == 2, "foreign agents disappeared from the global count")
+		assert(#fake.kv.sidebarRows == 1 and fake.kv.sidebarRows[1].session == "mine")
+		assert(fake.kv.paneSessions["7"].session == "mine")
+		mine.ancestorPids = other.ancestorPids
+		scan({ mine, other })
+		assert(tern.json.encode(fake.kv.sidebarRows) == "[]" and not fake.kv.paneSessions["7"], "pane retained a foreign session")
+	end)
 
 	local function detect(ids: { string })
 		local list = {}
@@ -133,6 +198,16 @@ do (function()
 		assert(fake.kv.waitingRequest and fake.kv.waitingRequest.target == 4, "our pane row opens")
 	end)
 
+	check("dashboard Stop sends only wait identities for confirmation", function()
+		fresh("d1")
+		waitingAct(fakeBlock(), "wait_stop", { session_id = "s", waits = {
+			{ id = "a", report = "private" }, { id = "b", condition = { command = "private" } },
+		} })
+		local request = fake.kv.waitingRequest
+		assert(request.op == "stop" and table.concat(request.args, " ") == "stop --session s --all")
+		assert(tern.json.encode(request.waits) == '[{"id":"a"},{"id":"b"}]')
+	end)
+
 	check("job_finished: resent from the tick until the CLI takes it", function()
 		fresh("d1")
 		fake.panes = { { pane = 7 } }
@@ -196,6 +271,24 @@ do (function()
 		fake.kv.settings = nil
 		store:migrateProviders()
 		assert(tern.json.encode(fake.kv.settings.disabledProviders) == tern.json.encode({ "typesafe" }), "nothing saved keeps TypeSafe off")
+	end)
+
+	check("sidebar preferences survive refresh and reset without exposing hidden recaps", function()
+		fresh()
+		local s = prefs.new(fakeBlock().cx, "sidebar")
+		fake.kv.waitingPanes = { w = { at = os.clock(), sidebar = true } }
+		scan({ { host = "tern", ternPane = 1, state = "idle", sessionId = "a", recap = "Review notes" } })
+		for _, id in { "sidebarColors", "sidebarTransparent", "sidebarRecaps" } do
+			assert(saveSetting(s, SETTINGS_BY_ID[id], false))
+		end
+		tick()
+		local summary = fake.kv.summary
+		assert(summary.sidebarColors == false and summary.sidebarTransparent == false and not fake.kv.sidebarRows[1].summary)
+		assert(saveSetting(s, SETTINGS_BY_ID.sidebarTransparent, nil))
+		assert(fake.kv.summary.sidebarTransparent and not fake.kv.summary.sidebarColors)
+		assert(saveSetting(s, SETTINGS_BY_ID.sidebarRecaps, tern.json.null))
+		tick()
+		assert(fake.kv.sidebarRows[1].summary == "Review notes")
 	end)
 
 	check("prefs: provider rows follow detected; toggling writes disabledProviders", function()

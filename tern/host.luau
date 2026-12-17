@@ -142,6 +142,9 @@ local DEFAULTS = {
 	includeUntracked = true,
 	includeNonTern = false,
 	hideOld = false,
+	sidebarTransparent = true,
+	sidebarColors = true,
+	sidebarRecaps = true,
 	-- sterna_update.py asks GitHub for the latest release, at most once a day.
 	updateCheck = true,
 }
@@ -500,6 +503,9 @@ local store = {
 	diskSearches = {} :: { [string]: { running: boolean, rows: { any }, searched: number, more: boolean, error: string? } },
 	scanning = false,
 	summarySig = "",
+	-- A persisted preview is an unknown signature until the first window lease scan.
+	sidebarSig = if tern.kv.get("sidebarRows") ~= nil then "" else nil,
+	sidebarDirty = true,
 	openSig = "",
 	lastGoto = nil :: any,
 	waiting = nil :: any, -- the CLI's last view
@@ -512,6 +518,7 @@ local store = {
 	-- wall clock can't move it and, unlike tern.now(), which starts at 0 in each
 	-- VM, every VM on the machine reads the same one, so the window half's leader
 	-- lease uses it too. It stands still in sleep and starts over at a reboot.
+	LEASE_S = 30, -- window.luau's LEASE_S: change both together
 	waitingAcking = {} :: { [string]: number }, -- action id -> no ack of it before then, os.clock() (math.huge: sent)
 	waitingRaw = "", -- waiting.stamp (an older CLI's: waiting.json) as our last tick left it
 	waitingSig = "",
@@ -527,6 +534,17 @@ local store = {
 	waitingSkipped = nil :: string?, -- another Tern daemon ticks this state: why, as the CLI said
 	daemonId = nil :: string?, -- `tick --daemon`: which daemon process this is (set at load, at the end)
 	daemonKnown = false, -- whether that answer came, with an id or without one
+	-- Pane numbers are daemon-local. Linux's pid-starttime stamp and the agent's
+	-- process ancestry distinguish a pane from the same number in another daemon.
+	agentPane = function(self, a: any): number?
+		local pane = if a.host == "tern" then tonumber(val(a.ternPane)) else nil
+		local ancestors = val(a.ancestorPids)
+		if pane and self.daemonId and type(ancestors) == "table" then
+			local pid = string.match(self.daemonId, "^(%d+)%-%d+$")
+			if pid and not table.find(ancestors, tonumber(pid)) then return nil end
+		end
+		return pane
+	end,
 	paneGoneAt = {} :: { [number]: number }, -- watched job pane -> os.clock() when the pane list lost it (math.huge: told)
 	panesListed = false, -- whether this daemon's pane list has named a pane: only then is an empty one evidence
 	livePanes = {} :: { [number]: boolean }, -- this daemon's panes at the last listing
@@ -577,7 +595,6 @@ type Block = {
 	filter: string,
 	launched: { [string]: number }, -- row key -> os.clock() of its launch: the wall clock may be set back
 	busy: string?,
-	stopArmed: { key: string, at: number }?, -- the Waiting row whose Stop waits the next press within 4 s confirms
 	closed: boolean?,
 	settings: Settings?, -- the settings dialog, when open
 }
@@ -1568,6 +1585,64 @@ local function jobPanes(view: any): { [number]: boolean }
 	return out
 end
 
+local function modelName(model: any): string
+	local m = string.match(str(model), "^%s*(.-)%s*$") or ""
+	m = string.match(m, "([^/]*)$") or m
+	return (string.gsub(m, "^claude%-", ""))
+end
+
+function store:sidebarRows(): { any }
+	local agentRows = tern.json.array()
+	local showRecaps = setting("sidebarRecaps")
+	for _, a in liveAgents() do
+		local pane = self:agentPane(a)
+		if not pane then continue end
+		local title = oneLine(a.windowTitle)
+		if title == "" then title = oneLine(a.lastPrompt) end
+		local row = {
+			title = if title ~= "" then clip(title, 96) else str(a.provider), folder = cwdLabel(a.cwd),
+			state = str(a.state), pane = pane,
+			session = str(a.sessionId), key = recordKey(a), cwd = str(a.cwd),
+		}
+		local latest = 0
+		for _, turn in val(a.recent) or {} do
+			if turn.kind ~= "tools" then
+				latest = math.max(latest, tonumber(val(turn.ts)) or 0)
+			end
+		end
+		row.interacted = if latest > 0 then latest else tonumber(val(a.stateChangedAt)) or 0
+		row.model, row.provider = modelName(a.model), str(a.provider)
+		if showRecaps then
+			local recap = oneLine(a.recap)
+			if recap ~= "" then
+				row.summary = (if a.recapStale == true then "Earlier: " else "") .. clip(recap, 600)
+			else
+				local prompt = oneLine(a.lastPrompt)
+				if prompt ~= "" and prompt ~= title then row.summary = "Last prompt: " .. clip(prompt, 300) end
+			end
+		end
+		table.insert(agentRows, row)
+	end
+	table.sort(agentRows, function(a, b)
+		if a.interacted ~= b.interacted then return a.interacted > b.interacted end
+		return a.key < b.key
+	end)
+	return agentRows
+end
+
+function store:publishSidebar(wanted: boolean)
+	if not self.sidebarDirty and wanted == (self.sidebarSig ~= nil) then return end
+	local rows = if wanted then self:sidebarRows() else nil
+	local sig = if rows then tern.json.encode(rows) else nil
+	if sig ~= self.sidebarSig then
+		local revision = tonumber(tern.kv.get("sidebarRevision")) or 0
+		tern.kv.set("sidebarRows", rows)
+		tern.kv.set("sidebarRevision", revision + 1)
+		self.sidebarSig = sig
+	end
+	self.sidebarDirty = false
+end
+
 -- Also the line every waits surface shows while the waits may be out of date
 -- (`store.waitingHealth`, `summary.waiting.health`), as of now: the last tick
 -- failed (this half saw it, or the CLI noted it in `health`), no tick finished
@@ -1619,6 +1694,8 @@ local function publishSummary()
 		-- Usage tracking is off: the window half's Usage command says so instead of opening the tab.
 		usageOff = if setting("usage") then nil else true,
 		counts = counts,
+		sidebarTransparent = setting("sidebarTransparent"),
+		sidebarColors = setting("sidebarColors"),
 		restore = restore,
 		waiting = {
 			on_me = tonumber(val(waitingCounts().on_me)) or 0,
@@ -1681,6 +1758,7 @@ local function readAgents(): boolean
 	store.agentsRaw = raw
 	local okj, data = pcall(tern.json.decode, raw)
 	store.agents = if okj and type(data) == "table" then data else nil
+	store.sidebarDirty = true
 	return true
 end
 
@@ -1767,11 +1845,10 @@ local function waitingTick()
 	-- resume be carried out, so only then does the CLI count down to giving one
 	-- up. A lease runs LEASE_S on os.clock(); one further out is from before a
 	-- reboot (or a wall-clock lease of an older build) and counts as none.
-	local LEASE_S = 30 -- window.luau's LEASE_S: change both together
 	local lease = tern.kv.get("waitingLeader")
 	local left = if type(lease) == "table" and type(lease.expires) == "number" then lease.expires - os.clock() else 0
 	local args = { "tick" }
-	if left > 0 and left <= LEASE_S then
+	if left > 0 and left <= store.LEASE_S then
 		table.insert(args, "--window")
 	end
 	if store.daemonId then
@@ -1997,11 +2074,11 @@ local function noteAgents()
 	local parts = {}
 	for _, a in (if type(store.agents) == "table" then val(store.agents.agents) else nil) or {} do
 		local id = str(a.sessionId)
-		local pane = tonumber(val(a.ternPane))
+		local pane = store:agentPane(a)
 		if pane and id ~= "" then
 			map[tostring(pane)] = { session = id, provider = str(a.provider) }
 		end
-		table.insert(parts, id .. ":" .. str(a.ternPane))
+		table.insert(parts, id .. ":" .. str(pane))
 	end
 	table.sort(parts)
 	local sig = table.concat(parts, ",")
@@ -2313,7 +2390,9 @@ local function applyGoto()
 	-- From the window half's openSettings: its dashboard opens the settings dialog.
 	local d = if target then blocks[target] else nil
 	if d and g.settings == true then
-		d.settings = d.settings or prefs.new(d.cx)
+		if not d.settings or (g.page and g.page ~= d.settings.page) then
+			d.settings = prefs.new(d.cx, g.page)
+		end
 		d.cx:render()
 		return
 	end
@@ -2402,12 +2481,13 @@ local function tick()
 		-- The Waiting rows' pane states: what a window published within LEASE_S
 		-- (window.luau's publishPanes; an older entry is a closed window's), else
 		-- open. Read on every tick, so a park shows within one.
-		local LEASE_S = 30 -- window.luau's LEASE_S: change both together
+		local sidebar = false
 		local clock = os.clock()
 		local shown: { [number]: string } = {}
 		local published = tern.kv.get("waitingPanes")
 		for _, w in (if type(published) == "table" then published else {}) do
-			if type(w) == "table" and type(w.at) == "number" and w.at <= clock and clock - w.at <= LEASE_S then
+			if type(w) == "table" and type(w.at) == "number" and w.at <= clock and clock - w.at <= store.LEASE_S then
+				sidebar = sidebar or w.sidebar == true
 				for _, p in (if type(w.panes) == "table" then w.panes else {}) do
 					shown[p] = shown[p] or "running"
 				end
@@ -2416,6 +2496,7 @@ local function tick()
 				end
 			end
 		end
+		store:publishSidebar(sidebar)
 		local states: { [number]: string } = {}
 		local parts = {}
 		for pane in store.livePanes do
@@ -2632,12 +2713,6 @@ end
 -- `text` as spans, the bytes every filter word matched marked.
 local function highlighted(text: string, q: string): { Span | string }
 	return marked(text, hitSet(hits(text, queryWords(q), true)), 1, #text)
-end
-
-local function modelName(model: any): string
-	local m = string.match(str(model), "^%s*(.-)%s*$") or ""
-	m = string.match(m, "([^/]*)$") or m
-	return (string.gsub(m, "^claude%-", ""))
 end
 
 local function vendorToken(model: any): string
@@ -3754,9 +3829,8 @@ local function waitingPeek(b: Block, r: any, now: number): Node
 	end
 	local stoppable = tonumber(val(r.stoppable)) or 0
 	if stoppable > 0 then
-		local armed = b.stopArmed and b.stopArmed.key == rowKey and os.clock() - b.stopArmed.at < 4
 		local n = stoppable .. (if stoppable == 1 then " wait" else " waits")
-		table.insert(buttons, button(if armed then "Press again to stop " .. n else "Stop " .. n .. "…", "wait_stop", { variant = "quiet" }))
+		table.insert(buttons, button("Stop " .. n .. "…", "wait_stop", { variant = "quiet" }))
 	end
 	if cardPane(r, true) then
 		table.insert(buttons, button("Card", "wait_card"))
@@ -4217,19 +4291,11 @@ local function waitingAct(b: Block, name: string, r: any)
 			waitingRun(b.cx, "seen", waitArgs("mark-seen", r))
 		end
 	elseif name == "wait_stop" then
-		local key = waitKey(r)
-		if b.stopArmed and b.stopArmed.key == key and os.clock() - b.stopArmed.at < 4 then
-			b.stopArmed = nil
-			waitingRun(b.cx, "stop", waitArgs("stop", r, { "--all" }))
-		else
-			b.stopArmed = { key = key, at = os.clock() }
-			tern.timer(4000, function()
-				if not b.closed then
-					b.cx:render()
-				end
-			end)
+		local waits = tern.json.array()
+		for _, w in val(r.waits) or {} do
+			table.insert(waits, { id = w.id })
 		end
-		b.cx:render()
+		waitingRequest(b, { op = "stop", text = waitTitle(r), args = waitArgs("stop", r, { "--all" }), waits = waits })
 	elseif name == "wait_snooze" then
 		local wait = firstDue(r)
 		if wait then
@@ -4393,7 +4459,7 @@ tern.block.define("dashboard", {
 		if type(saved) == "table" and type(saved.settings) == "string" then
 			b.settings = prefs.new(cx, saved.settings)
 		elseif type(saved) ~= "table" and args[2] == "settings" then
-			b.settings = prefs.new(cx)
+			b.settings = prefs.new(cx, args[3])
 		end
 		blocks[cx.pane] = b
 		publishOpen()
@@ -4402,6 +4468,14 @@ tern.block.define("dashboard", {
 		end
 		readAgents()
 		return b
+	end,
+
+	unmount = function(b: Block, cx: BlockCx)
+		b.closed = true
+		if blocks[cx.pane] == b then
+			blocks[cx.pane] = nil
+			publishOpen()
+		end
 	end,
 
 	title = function(b: Block): string?
@@ -4602,13 +4676,15 @@ local SETTINGS_PAGES = {
 	{ id = "usage", label = "Usage", icon = "chart" },
 	{ id = "providers", label = "Providers", icon = "server" },
 	{ id = "agents", label = "Agents", icon = "users" },
+	{ id = "sidebar", label = "Sidebar", icon = "eye" },
 	{ id = "general", label = "General", icon = "sliders" },
 	{ id = "about", label = "About", icon = "globe" },
 }
 local SETTINGS_LEADS = {
 	usage = "Choose the details shown in the Usage tab. Changes save immediately.",
 	providers = "Every provider you are logged in to appears here: omp's logins, Meridian, ~/.claude, ~/.codex and the keys in ~/.codexbar/config.json. A newly detected one starts on; switch one off to hide it from usage and the widget bar.",
-	agents = "Choose which live agents and recently closed sessions appear.",
+	agents = "Choose which agents appear in Agents and History.",
+	sidebar = "Open the session sidebar with Ctrl+Alt+E. Changes apply while it is open.",
 	general = "Usage tracking reads the applet's usage cache. It fetches only after two refresh intervals without a measurement, each provider at most once per interval across Tern daemons and the applet. A live Claude fetch may start a probe session when rate-limited.",
 	about = "Sterna brings provider usage and coding-agent sessions to KDE Plasma and Tern. It reads usage from omp and the upstream CodexBar CLI.",
 }
@@ -4632,7 +4708,13 @@ for _, row in {
 	{ id = "includeUntracked", page = "agents", section = "Live sessions", label = "Include untracked agents",
 		hint = "Show processes without a hook sentinel." },
 	{ id = "historyLimit", page = "agents", section = "History", label = "Recently closed sessions",
-		hint = "Show 10 to 1000 same-boot exits. Sessions ended by a reboot are not limited, and a filter searches every exit kept.", kind = "number" },
+		hint = "Show 10–1000 closed sessions in History. Search still includes older sessions. Restarts are listed separately.", kind = "number" },
+	{ id = "sidebarTransparent", page = "sidebar", section = "Appearance", label = "Transparent background",
+		hint = "No background or border, like the file browser. Turn off for a lightly tinted panel." },
+	{ id = "sidebarColors", page = "sidebar", section = "Agent list", label = "Status colors",
+		hint = "Green for working, red for blocked, amber for On you. Symbols stay visible without color." },
+	{ id = "sidebarRecaps", page = "sidebar", section = "Agent list", label = "Show summaries on hover",
+		hint = "Include the session recap or last prompt in the agent tooltip." },
 	{ id = "usage", page = "general", section = "Usage", label = "Usage tracking",
 		hint = "Fetch and show provider usage: the Usage tab and the usage widgets. Off fetches no usage; Agents, Waiting and History stay." },
 	{ id = "ompUsage", page = "general", section = "Usage", label = "Usage from omp",
@@ -4791,6 +4873,8 @@ local function saveSetting(b: Settings, row: any, value: any): boolean
 			readUsageCache(false, true)
 		elseif name == "usage" and store.usageSwitched then
 			store.usageSwitched()
+		elseif name == "sidebarRecaps" or name == "includeUntracked" then
+			store.sidebarDirty = true
 		elseif name == "updateCheck" then
 			-- Off forgets the answer, so no footer or About row claims a release it no longer checks,
 			-- and drops the helper's caches, so no omp session announces one either.

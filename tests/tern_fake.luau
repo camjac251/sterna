@@ -85,6 +85,7 @@ do
 	fake.frozenKv = false
 	function fake.reset()
 		fake.kv = {}
+		fake.mounts = {}
 		fake.failKv = {} -- key -> true: setting it raises
 		fake.files = {}
 		fake.runs = {}
@@ -239,4 +240,18 @@ do
 			print((if ok then "ok " else "FAIL ") .. c.name .. (if ok then "" else " :: " .. tostring(err)))
 		end
 	end
+end
+
+local function require(name)
+	assert(name == "./mounts")
+	return {
+		active = function() return true end,
+		mount = function(id, spec) fake.mounts[id] = spec end,
+		update = function(id, model) fake.mounts[id].model = model end,
+		unmount = function(id)
+			local spec = fake.mounts[id]
+			fake.mounts[id] = nil
+			return spec ~= nil
+		end,
+	}
 end

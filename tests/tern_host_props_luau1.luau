@@ -7,15 +7,20 @@ do (function()
 		["failed scans back off and waiting ticks stay scheduled when publishing fails"] = "30a9a7a",
 		["usage freshness is the oldest enabled provider's newest account reading"] = "30a9a7a",
 		["failed usage fetches always give a usable reason"] = "30a9a7a",
+		["preference navigation uses native icons without change-count badges"] = "f8ca228",
 		["partial health, snoozable waits, and short weekly history stay truthful"] = "d1a4ddf,10eb3ce",
 		["waiting change detection prefers the small stamp and falls back for older writers"] = "d1a4ddf",
 		["Waiting key hints name the actual manual-wait control"] = "c4fd167",
 		["widget countdowns are stable within each minute and advance on the minute tick"] = "0db0eba",
 		["Launch, Restore all and Resume cooldowns ignore wall-clock rollback"] = "52e3942,155da9f",
 	}
-	local function generated(name, body)
+	local function regression(name, body)
 		assert(provenance[name], "missing fix provenance: " .. name)
-		check("luau1: " .. name .. " [" .. provenance[name] .. "]", function()
+		check("luau1: " .. name .. " [" .. provenance[name] .. "]", body)
+	end
+
+	local function generated(name, body)
+		regression(name, function()
 			for seed = 1, 40 do
 				local value = seed * 7919
 				local function draw(lo, hi)
@@ -115,6 +120,34 @@ do (function()
 		local actions = fake.text(waitingPeek(b, { pane = draw(1, 500), waits = {} }, 0))
 		assert(hints:find("f2", 1, true) and hints:find("manual\u{a0}wait", 1, true), "F2 mislabels its action")
 		assert(actions:find("Manual wait…", 1, true), "named control missing")
+	end)
+
+	regression("preference navigation uses native icons without change-count badges", function()
+		fake.reset()
+		fake.kv.settings = { sidebarColors = false }
+		local s = prefs.new(block().cx, "general")
+		local function rendered()
+			local views = nodes(prefs.layer(s), function(n) return n.ui == "node" and n.args[1] == "prefs" end)
+			assert(#views == 1)
+			return views[1].args[2]
+		end
+		local native = { chart = true, server = true, users = true, eye = true, sliders = true, globe = true }
+		local seen = {}
+		for _, page in rendered().pages do
+			assert(not seen[page.id] and native[page.icon] and page.changed == nil, "invalid navigation item: " .. page.id)
+			seen[page.id] = true
+			prefs.event(s, { ev = "action", act = "page", value = page.id })
+			local view = rendered()
+			assert(view.page == page.id, "could not navigate to " .. page.id)
+			for _, section in view.sections do
+				assert(section.page == page.id, "navigation left another page's controls visible")
+			end
+			if page.id == "sidebar" then
+				assert(#nodes(view.sections, function(n) return n.id == "sidebarColors" and n.changed end) == 1,
+					"the modified setting itself should still be marked")
+			end
+		end
+		assert(seen.sidebar, "no navigation to sidebar settings")
 	end)
 
 	generated("job events respect daemon stamps even when no daemon id is available", function(draw)

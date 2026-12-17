@@ -7,6 +7,16 @@
 - The dashboard's Usage tab opens with `Ctrl+Alt+P`, as Tern 0.9.52 takes `Ctrl+Alt+U`.
 
 ### Features
+- The session sidebar follows the focused pane and its Git branch.
+- The sidebar lists projects and their agents by last interaction, newest first.
+- `Ctrl+Alt+E` opens and closes the session sidebar.
+- Dock the sidebar on either side and drag its inner edge or the divider above Agents.
+- The sidebar slides in from either side with no background by default.
+- Sidebar icons fade in and out on hover, while the close icon stays visible.
+- Click the sparkle icon after an omp title to regenerate it, or the sliders for sidebar settings.
+- Hover over an agent to read its session recap.
+- Open Usage, Agents, Waiting or History in the full dashboard from the sidebar footer.
+- Session cards and the Waiting tab ask for confirmation before stopping waits.
 
 - The session card lists the links shared in the session, a GitHub issue's with its title and state.
 - Opening a session card writes a fresh recap when omp's is missing or out of date.
@@ -17,6 +27,7 @@
 
 ### Fixes
 
+- Stop wait asks for confirmation in the sidebar header without blocking the terminal.
 - Update commands work when the checkout path ends in a space.
 
 ## 2.0.1 (2026-12-10)

@@ -145,6 +145,25 @@ settings, with search; **Include non-Tern agents** (off by default)
 adds kitty, VS Code and other hosts. Desktop notifications and the panel are
 Plasma-only.
 
+To try the native sidebar on Tern 0.9.55, run `tern plugin link ./tern/native`
+from the checkout alongside the main plugin. Remove them with
+`tern plugin unlink sterna-native`. The two plugins exchange sidebar data and clicks
+through temporary files in Tern's local plugin data directory.
+
+Use **Sterna: Toggle session sidebar** (`Ctrl+Alt+E`) to follow the focused pane.
+The full dashboard shortcuts still work.
+The close icon stays visible. Hover over the sidebar to reveal settings and the
+left/right arrow. In omp sessions with the Sterna and compatible `/rename-auto`
+extensions, hover also reveals a sparkle icon after the title. Click it to regenerate
+the title without submitting or replacing your draft. Drag the sidebar's inner edge to
+change its width or the divider above Agents to resize session details. Tern
+remembers the side and both sizes. Hover over an agent to read its recap.
+The sliders icon opens **Sterna Settings → Sidebar** for background transparency,
+status colors and hover summaries. Under **Agents → History**, set how many
+recently closed sessions History shows.
+**Set aside…** uses the omp wait menu in omp sessions and the Tern picker in ordinary panes.
+Stopping waits asks for confirmation.
+
 ## Works well with
 
 These are separate projects for omp and Tern, and none needs setup on

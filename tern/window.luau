@@ -20,6 +20,7 @@
 -- attached to a remote host runs this half on its own machine, beside another
 -- daemon. Layout work therefore goes through the window API only.
 
+local mounts = require("./mounts")
 local KIND = "sterna.dashboard"
 local CANVAS_KIND = "tern.canvas"
 local SCRIPTS = tern.plugin.dir .. "/../contents/scripts"
@@ -28,7 +29,7 @@ local WINDOWS = tern.runtime.os == "windows"
 -- clock (not CPU time), as do the waits here: every VM on the machine, the host
 -- half's included, reads the same one, and the wall clock can't move it. Both
 -- halves read a lease further out than LEASE_S as none, and so does publishPanes.
--- host.luau's waitingTick and tick each have their own LEASE_S: change all three together.
+-- Keep this in sync with the shared lease in host.luau.
 local LEASE_S = 30
 local CARD_ABOUT = "Session card of pane "
 
@@ -318,6 +319,13 @@ end
 
 -- Opens the dashboard on `tab`; on the shown, focused tab it closes it, like a popup.
 local function toggle(cx: WindowCx, tab: string)
+	if tab == "usage" then
+		local s = tern.kv.get("summary")
+		if type(s) == "table" and s.usageOff == true then
+			cx:toast("info", "Sterna: usage tracking is off", "Turn it on in Settings › General.")
+			return
+		end
+	end
 	local info, shown = dashboard(cx)
 	if not info then
 		openDashboard(cx, { tab })
@@ -335,13 +343,13 @@ end
 
 -- Settings are a dialog over the dashboard, as omp's are over omp: this window's
 -- dashboard opens it (the host's applyGoto), else a new dashboard opens with it.
-local function openSettings(cx: WindowCx)
+local function openSettings(cx: WindowCx, page: string?)
 	local info = dashboard(cx)
 	if not info then
-		openDashboard(cx, { "agents", "settings" })
+		openDashboard(cx, { "agents", "settings", page })
 		return
 	end
-	tern.kv.set("goto", { pane = info.pane, settings = true, seq = tern.now() })
+	tern.kv.set("goto", { pane = info.pane, settings = true, page = page, seq = tern.now() })
 	if not info.focused then
 		cx.layout:focus(info.pane)
 	end
@@ -354,12 +362,6 @@ tern.command({ id = "waiting", title = "Sterna: Waiting", icon = "clock", keys =
 	toggle(cx, "waiting")
 end })
 tern.command({ id = "usage", title = "Sterna: Usage", icon = "gauge", keys = { "ctrl+alt+p" }, run = function(cx)
-	-- With usage tracking off the dashboard has no Usage tab: say so rather than open another.
-	local s = tern.kv.get("summary")
-	if type(s) == "table" and s.usageOff == true then
-		cx:toast("info", "Sterna: usage tracking is off", "Turn it on in Settings › General.")
-		return
-	end
 	toggle(cx, "usage")
 end })
 tern.command({ id = "history", title = "Sterna: History", icon = "history", keys = { "ctrl+alt+h" }, run = function(cx)
@@ -733,18 +735,14 @@ local ui = tern.ui
 -- the host publishes the pane as seen, so the card opens once per firing.
 local seenAsked: { [number]: boolean } = {}
 -- An open card's refresh state by canvas pane: what it last read and when, and
--- the branch, which only the full read (`card` without `--cached`) brings.
--- `shown`, the card last drawn, redraws it when Stop waits… disarms; `armAsked`
--- is when Stop waits… was pressed once, and `armedAt` when the card first showed
--- "Press again" after it (both os.clock()): a second press within CARD_STOP_ARM_S
--- of that stops them, so no press stops waits under the unarmed label.
+-- branch is the latest native Git result; the CLI supplies a fallback without access.
 -- `extras` while cardExtras runs; `recapFailed`/`labelsFailed` once its call failed.
 type CardLive = {
-	sig: string, cachedAt: number, fullAt: number, busy: boolean, branch: any, shown: any?, armAsked: number?, armedAt: number?,
+	sig: string, cachedAt: number, fullAt: number, busy: boolean, shown: any?, reading: boolean?,
+	branch: string?, gitRead: boolean?, gitAt: number?, fullBranch: string?,
 	extras: boolean?, recapFailed: boolean?, labelsFailed: boolean?,
 }
 local CARD_RECAP_PROMPTS = 3
-local CARD_STOP_ARM_S = 4
 local cardLive: { [number]: CardLive } = {}
 -- Close when done: the owner panes armed in this window on a working session,
 -- pane id -> session. Per window, as `waitingTabs:` is, so windows never write
@@ -1179,10 +1177,10 @@ end
 -- with something on the user, Retry one whose checks kept failing, Snooze 1d
 -- one on the user that snoozing moves. They act on the pane's entry, so it has to be the
 -- card's session: a link can name one the agents scan has not mapped to the
--- pane yet. `armed`: Stop waits… was pressed once; the next press stops them.
+-- pane yet.
 -- Close session or Park session does what the card's `close` verdict allows, to
 -- the pane in this window: park only while nothing checks the waits.
-local function cardDock(cx: WindowCx, pane: number, r: any, armed: boolean): Node
+local function cardDock(cx: WindowCx, pane: number, r: any): Node
 	local function act(text: string, name: string, variant: string?): Node
 		return ui.button(text, { key = name, size = "sm", variant = variant, actions = { click = name } })
 	end
@@ -1201,7 +1199,7 @@ local function cardDock(cx: WindowCx, pane: number, r: any, armed: boolean): Nod
 		local n = tonumber(val(r.stoppable)) or 0
 		if n > 0 then
 			local what = n .. (if n == 1 then " wait" else " waits")
-			table.insert(kids, act(if armed then "Press again to stop " .. what else "Stop " .. what .. "…", "card_stop_all", "quiet"))
+			table.insert(kids, act("Stop " .. what .. "…", "card_stop_all", "quiet"))
 		end
 		local close = r.close
 		local info = paneInfo(cx, pane)
@@ -1225,32 +1223,46 @@ local function cardDock(cx: WindowCx, pane: number, r: any, armed: boolean): Nod
 	return ui.row(kids)
 end
 
-local function cardArmed(canvas: number): boolean
-	local live = cardLive[canvas]
-	return live ~= nil and live.armedAt ~= nil and os.clock() - live.armedAt < CARD_STOP_ARM_S
-end
-
--- Draws `card` into the open card `canvas` of `pane`; arms Stop waits… when a
--- press asked for it lately, and draws it unarmed again once that lapses.
 local function showCard(cx: WindowCx, canvas: number, pane: number, card: any, reading: boolean)
 	local live = cardLive[canvas]
 	if live then
-		live.shown = card
-		if live.armAsked and os.clock() - live.armAsked < CARD_STOP_ARM_S then
-			live.armedAt = os.clock()
-			tern.timer(CARD_STOP_ARM_S * 1000 + 100, function(cx2)
-				if cx2 and cardLive[canvas] == live and cardOf(cx2, pane) == canvas then
-					showCard(cx2, canvas, pane, live.shown, false)
-				end
-			end)
+		local branch = if live.gitRead then live.branch else live.fullBranch or val(card.branch)
+		if branch ~= val(card.branch) then
+			local copy = {}
+			for k, v in card do copy[k] = v end
+			copy.branch = branch
+			card = copy
 		end
-		live.armAsked = nil
+		live.shown, live.reading = card, reading
 	end
 	cx.canvas:set(canvas, {
 		title = cardTitle(cx, pane, card),
 		view = cardView(cx, pane, card, reading),
-		dock = cardDock(cx, pane, card, cardArmed(canvas)),
+		dock = cardDock(cx, pane, card),
 	})
+end
+
+local function readBranch(cx: WindowCx, pane: number, done: (string?, WindowCx) -> ())
+	if not cx.git or not onLocalHost(cx) then return end
+	cx.git:repo(pane):next(function(repo, _err, nextCx)
+		if not nextCx then return end
+		local head = repo and val(repo.head)
+		done(if repo then val(repo.branch) or (if head then string.sub(head, 1, 8) else nil) else nil, nextCx)
+	end)
+end
+
+local function refreshBranch(cx: WindowCx, canvas: number, pane: number)
+	local live = cardLive[canvas]
+	local now = os.time()
+	if live.gitAt and now - live.gitAt < CARD_LOCAL_S then return end
+	live.gitAt = now
+	readBranch(cx, pane, function(branch, nextCx)
+		if cardLive[canvas] ~= live or live.gitAt ~= now or cardOf(nextCx, pane) ~= canvas then return end
+		live.branch, live.gitRead = branch, true
+		if live.shown and live.shown.branch ~= branch then
+			showCard(nextCx, canvas, pane, live.shown, live.reading == true)
+		end
+	end)
 end
 
 -- On demand, while a card shows an omp session: a fresh recap when omp's is missing
@@ -1292,9 +1304,6 @@ local function cardExtras(cx: WindowCx, canvas: number, pane: number, session: s
 			local shown = if again then again.card else card
 			shown.recap_refreshing = nil
 			shown.recap_error = recapErr
-			if val(shown.branch) == nil then
-				shown.branch = live.branch
-			end
 			showCard(cx3 :: WindowCx, canvas, pane, shown, false)
 		end)
 	end
@@ -1352,11 +1361,11 @@ local function openCard(cx: WindowCx, pane: number, known: string?, focus: boole
 	local canvas, err = cx.canvas:open({
 		title = cardTitle(cx, pane, shown),
 		view = cardView(cx, pane, shown, session ~= nil),
-		dock = cardDock(cx, pane, shown, false),
+		dock = cardDock(cx, pane, shown),
 		about = CARD_ABOUT .. pane .. (if session then " for session " .. session else "")
 			.. ". Seen, when shown, closes what's on you, Retry, when shown, checks a failed wait again,"
 			.. " Snooze 1d, when shown, pushes what is on you by a day, Stop waits… ends every open wait"
-			.. " on a second press, × beside a wait ends that one, Close session or Park session, when shown,"
+			.. " after confirmation, × beside a wait ends that one, Close session or Park session, when shown,"
 			.. " closes or parks the session's pane, Close when done, when shown, closes it once its turn ends,"
 			.. " Keep open undoes that, Close only closes this card.",
 		how = "beside",
@@ -1388,7 +1397,8 @@ local function openCard(cx: WindowCx, pane: number, known: string?, focus: boole
 		showCard(cx2, canvas, pane, card, reading)
 	end
 	-- What opened it counts as the first refresh of both kinds.
-	cardLive[canvas] = { sig = cardSig(session, pane), cachedAt = os.time(), fullAt = os.time(), busy = false, shown = record }
+	cardLive[canvas] = { sig = cardSig(session, pane), cachedAt = os.time(), fullAt = os.time(), busy = false, shown = record, reading = true }
+	refreshBranch(cx, canvas, pane)
 	local function closed(cx2: WindowCx?): boolean
 		return not cx2 or cardOf(cx2, pane) ~= canvas
 	end
@@ -1422,9 +1432,7 @@ local function openCard(cx: WindowCx, pane: number, known: string?, focus: boole
 		local cx3 = cx2 :: WindowCx
 		if data then
 			local live = cardLive[canvas]
-			if live then
-				live.branch = val(data.card.branch)
-			end
+			if live then live.fullBranch = val(data.card.branch) end
 			show(cx3, data.card, false)
 			cardExtras(cx3, canvas, pane, session, data.card, true)
 			return
@@ -1457,6 +1465,7 @@ local function refreshCards(cx: WindowCx)
 		local live = cardLive[canvas]
 		if not live then
 			cardLive[canvas] = { sig = sig, cachedAt = now, fullAt = now, busy = false }
+			if session then refreshBranch(cx, canvas, owner) end
 			continue
 		end
 		if live.busy then
@@ -1468,6 +1477,7 @@ local function refreshCards(cx: WindowCx)
 		end
 		live.sig = sig
 		live.cachedAt = now
+		if session then refreshBranch(cx, canvas, owner) end
 		if not session then
 			local record = waitingRecord(owner, true)
 			if record then
@@ -1490,11 +1500,7 @@ local function refreshCards(cx: WindowCx)
 				return
 			end
 			if data then
-				if full then
-					live.branch = val(data.card.branch)
-				elseif val(data.card.branch) == nil then
-					data.card.branch = live.branch
-				end
+				if full then live.fullBranch = val(data.card.branch) end
 				showCard(cx2 :: WindowCx, canvas, owner, data.card, false)
 				cardExtras(cx2 :: WindowCx, canvas, owner, session, data.card, false)
 			else
@@ -1555,6 +1561,120 @@ end
 -- Tern's preset takes Ctrl+Alt+Shift+B (browser PiP); the omp extension's details panel shares this chord outside Tern.
 tern.command({ id = "session_card", title = "Sterna: Session card", icon = "message", keys = { "ctrl+alt+i" }, run = toggleCard })
 
+-- Each mount owns exactly the action that opened it. Dismissal or replacement
+-- drops that action; the caller checks the target again with the answer's cx.
+local function confirmStop(cx: WindowCx, what: string, callback: (WindowCx) -> ())
+	if not onLocalHost(cx) then
+		cx:toast("info", "Sterna: switch to the local host to stop waits")
+		return
+	end
+	if not mounts.active() then
+		cx:pick({ placeholder = "Stop " .. what .. "?", items = { { label = "Cancel" }, { label = "Stop", stop = true } } }):next(function(item, _, nextCx)
+			if item and item.stop and nextCx and onLocalHost(nextCx) then callback(nextCx) end
+		end)
+		return
+	end
+	mounts.mount("confirm", {
+		slot = "overlay.modal", model = { what = what },
+		event = function(ev, nextCx)
+			if ev.key ~= "stop" or ev.ev ~= "answer" then
+				return
+			end
+			local dismissed = mounts.unmount("confirm")
+			if dismissed and ev.value == "confirm" and onLocalHost(nextCx) then
+				callback(nextCx)
+			end
+		end,
+		closed = function(reason, err, nextCx)
+			if reason == "failed" then
+				waitingFailed("stop confirmation", err, nextCx)
+			end
+		end,
+	})
+end
+
+-- Compare identities, not labels, countdowns or the daemon health message.
+local function waitSet(waits)
+	local ids = {}
+	for _, wait in waits or {} do
+		local id = wait.waitId or wait.id
+		if type(id) ~= "string" then return nil end
+		table.insert(ids, id)
+	end
+	if #ids == 0 then return nil end
+	table.sort(ids)
+	return table.concat(ids, ",")
+end
+
+-- A wait added while the dialog is open need not be in the published view yet.
+-- Read the CLI's current record before issuing the destructive command.
+local function stopAll(args, expected, after)
+	local session = args[2] == "--session"
+	local query = if session then { "list", "--session", args[3] } else { "list" }
+	waitingRead(query, function(view, err, cx)
+		if not cx or not onLocalHost(cx) then return end
+		if not view then
+			waitingFailed("check waits", err, cx)
+			return
+		end
+		for _, record in (if session then view.sessions else view.panes) do
+			local id = if session then record.session_id else tostring(record.pane)
+			if id == args[3] and expected and waitSet(record.waits) == expected then
+				waitingCli(args, function(data, why, nextCx)
+					if not data then
+						waitingFailed("stop", why, nextCx)
+					elseif after and nextCx then
+						after(nextCx)
+					end
+				end)
+				return
+			end
+		end
+		cx:toast("info", "Sterna: the waits changed. Choose Stop again.")
+	end)
+end
+
+local function cardAction(cx: WindowCx, pane: number, entry: any, act: string): boolean
+	if entry and act == "card_seen" then
+		waitingSend("seen", targetArgs("mark-seen", pane, entry.session))
+	elseif entry and act == "card_retry" and entry.retry then
+		waitingSend("retry", targetArgs("retry", pane, entry.session, { "--wait", entry.retry }))
+	elseif entry and act == "card_snooze" and entry.wait then
+		waitingSend("snooze", targetArgs("snooze", pane, entry.session, { "--wait", entry.wait, "--for", "1d" }))
+	elseif entry and act == "card_close_session" then
+		-- The card may be a minute old: close only what is closable now, the agent idle,
+		-- the waits checked and the view's verdict still safe; else the card stays.
+		local record = waitingRecord(pane)
+		local close = if record and record.session_id == entry.session then record.close else nil
+		local health = waitingHealth()
+		local info = paneInfo(cx, pane)
+		local verdict = if type(close) == "table" then close.verdict else nil
+		if not (verdict == "safe" or verdict == "manual") or (health and health.unchecked == true) or not info or info.busy == true then
+			cx:toast("info", "Sterna: not closable now", if type(close) == "table" and type(close.text) == "string" then close.text else nil)
+			return false
+		end
+		cx.layout:close(pane)
+	elseif entry and act == "card_close_done" and onLocalHost(cx) then
+		local armed = closeWhenDone(cx)
+		armed[tostring(pane)] = entry.session
+		setCloseWhenDone(cx, armed)
+		cx:toast("info", "Sterna: closes the session once its turn ends")
+	elseif act == "card_close_cancel" then
+		local armed = closeWhenDone(cx)
+		armed[tostring(pane)] = nil
+		setCloseWhenDone(cx, armed)
+	elseif entry and act == "card_park_session" then
+		local armed = closeWhenDone(cx)
+		armed[tostring(pane)] = nil
+		setCloseWhenDone(cx, armed)
+		local ok, err = cx.layout:park(pane)
+		if not ok then
+			waitingFailed("park session", err, cx)
+		end
+	end
+	return true
+end
+
 tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 	local pane = cardOwner(ev.about)
 	if not pane then
@@ -1566,69 +1686,31 @@ tern.on("canvas_action", function(ev: CanvasAction, cx: WindowCx): boolean?
 		entry = nil
 	end
 	local stopId = string.match(ev.act, "^card_stop:(.+)$")
-	if entry and stopId then -- one wait: the card stays for the rest
-		waitingSend("stop", targetArgs("stop", pane, entry.session, { "--wait", stopId }))
+	if entry and (stopId or ev.act == "card_stop_all") then
+		local live = cardLive[ev.pane]
+		local shown = (live and live.shown) or waitingRecord(pane, not entry.session)
+		local expected = shown and waitSet(shown.waits)
+		confirmStop(cx, if stopId then "this wait" else "all waits for this session", function(nextCx)
+			local current = waitingEntry(pane)
+			if not current or current.session ~= entry.session or cardOf(nextCx, pane) ~= ev.pane then
+				nextCx:toast("info", "Sterna: the session or waits changed. Choose Stop again.")
+				return
+			end
+			if stopId then
+				waitingSend("stop", targetArgs("stop", pane, entry.session, { "--wait", stopId }))
+			else
+				stopAll(targetArgs("stop", pane, entry.session, { "--all" }), expected, function(doneCx)
+					if cardOf(doneCx, pane) == ev.pane then doneCx.layout:close(ev.pane) end
+				end)
+			end
+		end)
 		return true
 	end
-	if entry and ev.act == "card_stop_all" then
-		local canvas = ev.pane
-		if not cardArmed(canvas) then
-			-- A card taken over after a reload has nothing drawn here: it is read
-			-- first, and arms when its read draws it.
-			local live = cardLive[canvas] or { sig = "", cachedAt = 0, fullAt = os.time(), busy = false }
-			cardLive[canvas] = live
-			live.armAsked = os.clock()
-			local shown = live.shown or (if cardSession(ev.about) then nil else waitingRecord(pane, true))
-			if shown then
-				showCard(cx, canvas, pane, shown, false)
-			else
-				live.cachedAt = 0
-				refreshCards(cx)
-			end
-			return true
-		end
-		waitingSend("stop", targetArgs("stop", pane, entry.session, { "--all" }))
-	elseif entry and ev.act == "card_seen" then
-		waitingSend("seen", targetArgs("mark-seen", pane, entry.session))
-	elseif entry and ev.act == "card_retry" and entry.retry then
-		waitingSend("retry", targetArgs("retry", pane, entry.session, { "--wait", entry.retry }))
-	elseif entry and ev.act == "card_snooze" and entry.wait then
-		waitingSend("snooze", targetArgs("snooze", pane, entry.session, { "--wait", entry.wait, "--for", "1d" }))
-	elseif entry and ev.act == "card_close_session" then
-		-- The card may be a minute old: close only what is closable now, the agent idle,
-		-- the waits checked and the view's verdict still safe; else the card stays.
-		local record = waitingRecord(pane)
-		local close = if record and record.session_id == entry.session then record.close else nil
-		local health = waitingHealth()
-		local info = paneInfo(cx, pane)
-		local verdict = if type(close) == "table" then close.verdict else nil
-		if not (verdict == "safe" or verdict == "manual") or (health and health.unchecked == true) or not info or info.busy == true then
-			cx:toast("info", "Sterna: not closable now", if type(close) == "table" and type(close.text) == "string" then close.text else nil)
-			local live = cardLive[ev.pane]
-			if live then
-				live.cachedAt = 0
-			end
-			refreshCards(cx)
-			return true
-		end
-		cx.layout:close(pane)
-	elseif entry and ev.act == "card_close_done" and onLocalHost(cx) then
-		local armed = closeWhenDone(cx)
-		armed[tostring(pane)] = entry.session
-		setCloseWhenDone(cx, armed)
-		cx:toast("info", "Sterna: closes the session once its turn ends")
-	elseif ev.act == "card_close_cancel" then
-		local armed = closeWhenDone(cx)
-		armed[tostring(pane)] = nil
-		setCloseWhenDone(cx, armed)
-	elseif entry and ev.act == "card_park_session" then
-		local armed = closeWhenDone(cx)
-		armed[tostring(pane)] = nil
-		setCloseWhenDone(cx, armed)
-		local ok, err = cx.layout:park(pane)
-		if not ok then
-			waitingFailed("park session", err, cx)
-		end
+	if not cardAction(cx, pane, entry, ev.act) then
+		local live = cardLive[ev.pane]
+		if live then live.cachedAt = 0 end
+		refreshCards(cx)
+		return true
 	end
 	cx.layout:close(ev.pane)
 	return true
@@ -2160,6 +2242,7 @@ end
 -- older than LEASE_S as a closed window's, and the next writer drops it. Two
 -- windows writing at once may lose one entry: the next poll finds it missing
 -- and writes it again.
+local rail: any = nil
 local function publishPanes(cx: WindowCx)
 	local panes, parked = {}, {}
 	for _, p in (if onLocalHost(cx) then cx.session:panes() else {}) do
@@ -2180,11 +2263,12 @@ local function publishPanes(cx: WindowCx)
 		and type(mine.at) == "number"
 		and mine.at <= now
 		and now - mine.at < LEASE_S / 2
+		and mine.sidebar == (rail ~= nil)
 		and tern.json.encode({ mine.panes, mine.parked }) == tern.json.encode({ panes, parked })
 	then
 		return
 	end
-	local out = { [key] = { at = now, panes = panes, parked = parked } }
+	local out = { [key] = { at = now, panes = panes, parked = parked, sidebar = rail ~= nil } }
 	for k, w in all do
 		if k ~= key and type(w) == "table" and type(w.at) == "number" and w.at <= now and now - w.at <= LEASE_S then
 			out[k] = w
@@ -2604,30 +2688,6 @@ tern.command({ id = "install_omp_extension", title = "Sterna: Install omp extens
 	end)
 end })
 
--- The dashboard is a temporary sidebar: focus landing anywhere else (another
--- pane, another tab, a session it switched to) closes it.
-tern.on("focus", function(ev, cx)
-	remember(cx, ev.pane)
-	local info = ev.pane and paneInfo(cx, ev.pane)
-	if not info or info.block == KIND then
-		return
-	end
-	for _, p in cx.session:panes() do
-		if p.block == KIND then
-			closePane(cx, p.pane)
-		end
-	end
-	-- The first focus after a wait fired brings the session card, once: `poll`
-	-- forgets the pane when the host publishes it as seen.
-	local entry = waitingEntry(ev.pane)
-	if entry and entry.unseen and not seenAsked[ev.pane] then
-		seenAsked[ev.pane] = true
-		afterRestore(cx, function(cx2)
-			openCard(cx2, ev.pane)
-		end)
-	end
-end)
-
 tern.on("pane_closed", function(ev, _cx)
 	local o = opened
 	if o and ev.pane == o.pane then
@@ -2646,6 +2706,26 @@ tern.on("pane_closed", function(ev, _cx)
 end)
 
 -- Redraws the widgets and status segment when the host publishes a new summary.
+local function focusPane(cx: WindowCx, target: number, shown: PaneInfo): boolean
+	if shown.parked then
+		-- A session coming back gets a tab of its own, not a share of the current one.
+		local ok, err = cx.layout:unpark(target)
+		if ok then
+			local tab, moveErr = cx.layout:move_to_new_tab(target)
+			-- With no other pane left (the dashboard was the last tab), it came
+			-- back as the sole block of a tab already, and the move refuses that.
+			local after = if tab == nil then paneInfo(cx, target) else nil
+			ok, err = tab ~= nil or (after ~= nil and not after.parked), moveErr
+		end
+		if not ok then
+			waitingFailed("open", err, cx)
+			return false
+		end
+	end
+	cx.layout:focus(target)
+	return true
+end
+
 local summarySig = ""
 local initialWaitingRequest = tern.kv.get("waitingRequest")
 local lastWaitingRequest = if type(initialWaitingRequest) == "table" then initialWaitingRequest.seq else nil
@@ -2685,6 +2765,13 @@ local function waitingRequest(cx: WindowCx)
 		table.insert(args, tostring(a))
 	end
 	-- Both ask over the dashboard: Snooze session… then closes it.
+	if request.op == "stop" then
+		local expected = waitSet(request.waits)
+		confirmStop(cx, "all waits for " .. request.text, function()
+			stopAll(args, expected)
+		end)
+		return
+	end
 	if request.op == "snooze" then
 		snoozeSession(cx, args, snoozeClosable(request.close, request.session == true))
 		return
@@ -2778,23 +2865,7 @@ local function waitingRequest(cx: WindowCx)
 			waitingFailed("focus", focusError, cx2)
 			return
 		end
-		if shown.parked then
-			-- A session coming back gets a tab of its own, not a share of the current one.
-			local ok, err = cx2.layout:unpark(target)
-			if ok then
-				local tab, moveErr = cx2.layout:move_to_new_tab(target)
-				-- With no other pane left (the dashboard was the last tab), it came
-				-- back as the sole block of a tab already, and the move refuses that.
-				local after = if tab == nil then paneInfo(cx2, target) else nil
-				ok, err = tab ~= nil or (after ~= nil and not after.parked), moveErr
-			end
-			if not ok then
-				waitingFailed("open", err, cx2)
-				return
-			end
-		end
-		cx2.layout:focus(target)
-		if request.card then
+		if focusPane(cx2, target, shown) and request.card then
 			openCard(cx2, target, nil, true)
 		end
 	end)
@@ -2822,6 +2893,435 @@ tern.route.link(function(link: LinkRequest, cx: WindowCx): RouteDecision?
 	return { handled = true }
 end)
 
+-- The sidebar follows focus without opening a pane. A new target gets a new
+-- object: neither git nor a slow card read can update its successor.
+
+local function railTarget(cx: WindowCx)
+	if not onLocalHost(cx) then
+		return nil, nil, nil
+	end
+	local pane, info = focusedTarget(cx)
+	if not pane then
+		return nil, nil, nil
+	end
+	local ext = paneExtension(pane)
+	local entry = waitingEntry(pane)
+	local session = if ext then val(ext.session) elseif entry then entry.session else paneSession(pane)
+	return pane, info, session, if ext then val(ext.rename_pid) else nil
+end
+
+local function railLinks(card: any)
+	local links = {}
+	for _, field in { "prs", "links" } do
+		for _, item in card[field] or {} do
+			local url = item.url
+			if type(url) ~= "string" or not string.match(url, "^https?://[^%s]+$") then
+				continue
+			end
+			local label = val(item.title) or val(item.label) or val(item.repo) or url
+			if field == "prs" and val(item.number) then
+				label = "PR #" .. item.number .. "  " .. label
+			end
+			table.insert(links, { label = clipped(label, 90), url = url })
+		end
+	end
+	return links
+end
+
+-- First appearance orders projects by their newest local agent, then agents by recency.
+local function railAgents(cx: WindowCx, s: any, now: number)
+	local rows, groups, order, names = {}, {}, {}, {}
+	if not s or not onLocalHost(cx) then return rows end
+	local here = {}
+	for _, p in cx.session:panes() do here[p.pane] = p end
+	local waits = if s.waiting then s.waiting.panes else nil
+	for _, a in tern.kv.get("sidebarRows") or {} do
+		local p = here[a.pane]
+		if not p then continue end
+		here[a.pane] = nil
+		local name = if a.folder ~= "" then a.folder else a.provider or "Other"
+		local path = if a.cwd and a.cwd ~= "" then a.cwd else name
+		local group = groups[path]
+		if not group then
+			group = { name = name, path = path, rows = {} }
+			groups[path] = group
+			names[name] = (names[name] or 0) + 1
+			table.insert(order, group)
+		end
+		local elapsed = if a.interacted and a.interacted > 0 then math.max(0, now - a.interacted // 1000) else nil
+		local wait = waits and waits[tostring(p.pane)]
+		-- The pane receives an omp rename before the next agent scan.
+		local title = a.title
+		if a.provider == "omp" and p.kind == "agent" and p.title ~= "" and p.title ~= "omp" then
+			title = clipped(p.title, 96)
+		end
+		table.insert(group.rows, {
+			pane = p.pane, title = title, folder = name, model = a.model or "", provider = a.provider or "",
+			summary = a.summary,
+			state = if p.parked then "parked" else a.state, onMe = wait ~= nil and wait.on_me == true,
+			age = if not elapsed then "" elseif elapsed < 60 then "<1m" else age(elapsed),
+		})
+	end
+	for _, group in order do
+		local label = if names[group.name] > 1 then group.path else group.name
+		for _, row in group.rows do
+			row.project = label
+			table.insert(rows, row)
+		end
+	end
+	return rows
+end
+
+local function railModel(cx: WindowCx, r: any, info: PaneInfo?)
+	local s = summary()
+	local rows = railAgents(cx, s, os.time())
+	local m: any = { agents = rows, pane = r.pane, transparent = not s or s.sidebarTransparent ~= false,
+		colors = not s or s.sidebarColors ~= false }
+	for _, a in rows do
+		if a.pane == r.pane then
+			m.title, m.project = a.title, a.project
+			break
+		end
+	end
+	if not info then
+		m.title = if onLocalHost(cx) then "No focused pane" else "Switch to the local host to see sessions"
+		return m
+	end
+	local card = r.card or {}
+	local health = waitingHealth()
+	m.health = if health then health.text else nil
+	if not m.title and r.renamePid and info.kind == "agent" and info.title ~= "" then
+		m.title = clipped(info.title, 96)
+	end
+	m.title = m.title or cardTitle(cx, info.pane, card)
+	m.renamePid = r.renamePid
+	m.branch = if r.gitRead then r.branch else r.fullBranch
+	m.facts = cardFacts({ model = card.model, agent_state = card.agent_state, active_at = card.active_at }, os.time())
+	m.note = val(card.note) or val(card.suggested_note)
+	m.recap = val(card.recap) or val(card.last_prompt)
+	m.earlier = card.recap_stale == true
+	m.nextStep = val(card.next_step)
+	m.links = railLinks(card)
+	m.details = r.session ~= nil or r.card ~= nil
+	if r.session and not r.reading then
+		for _, link in m.links do
+			if string.match(link.url, "^https://github%.com/[^/]+/[^/]+/pull/%d+")
+				or string.match(link.url, "^https://github%.com/[^/]+/[^/]+/issues/%d+") then
+				m.refresh = true
+				break
+			end
+		end
+	end
+	m.status = r.progress or r.err or (if r.reading then "Reading session…" else nil)
+	m.waits = {}
+	m.actions = {}
+	local entry = waitingEntry(info.pane)
+	local ours = entry and entry.session == r.session and card.has_record ~= false
+	for _, w in card.waits or {} do
+		if r.seen and r.seen[w.id] then continue end
+		local label = val(w.label) or val(w.summary) or w.kind
+		table.insert(m.waits, {
+			label = clipped(label, 100), pending = w.state == "pending", overdue = w.overdue == true,
+			waitId = w.id, id = if ours and w.state ~= "pending" then w.id else nil,
+		})
+	end
+	if r.seen then
+		for _, a in rows do
+			if a.pane == r.pane then a.onMe = false; break end
+		end
+	end
+	if not ours or #m.waits == 0 then
+		return m
+	end
+	local function add(id: string, label: string)
+		table.insert(m.actions, { id = id, label = label })
+	end
+	if (entry.on_me or (card.on_you and #card.on_you > 0)) and not r.progress and not r.seen then
+		add("card_seen", "Seen")
+	end
+	if entry.retry and not r.seen then
+		add("card_retry", "Retry")
+	end
+	if entry.wait and not r.seen then
+		add("card_snooze", "Snooze 1d")
+	end
+	if #m.waits > 1 then
+		add("card_stop_all", "Stop all waits…")
+	end
+	local close = val(card.close)
+	if not r.seen and close and not info.parked then
+		local verdict = if health and health.unchecked then "park" else close.verdict
+		if verdict == "safe" or verdict == "manual" then
+			add("card_close_session", "Close session")
+		elseif verdict == "park" then
+			add("card_park_session", "Park session")
+		end
+		if r.session and closeWhenDone(cx)[tostring(info.pane)] == r.session then
+			add("card_close_cancel", "Keep open")
+		elseif r.session and verdict == "park" and close.reason == "busy" then
+			add("card_close_done", "Close when done")
+		end
+	end
+	return m
+end
+
+local function drawRail(cx: WindowCx, r: any)
+	if rail ~= r then
+		return
+	end
+	local pane, info, session = railTarget(cx)
+	if pane ~= r.pane or session ~= r.session then
+		return
+	end
+	local model = railModel(cx, r, info)
+	model.focusDirect = opened == nil
+	model.stopSet = tern.json.encode({ session = session, ids = waitSet(model.waits) })
+	local sig = tern.json.encode(model)
+	if sig ~= r.shown then
+		-- An unrelated agent changing state must not cancel an open confirmation.
+		local targets = tern.json.encode({ waits = model.waits, actions = model.actions, links = model.links, rename = model.renamePid })
+		model.version = if targets == r.targets then r.model.version else tostring(os.clock())
+		r.model, r.shown, r.targets = model, sig, targets
+		mounts.update("rail", model)
+	end
+end
+
+local function readRail(r: any, full: boolean)
+	r.reading, r.cachedAt, r.err = true, os.time(), nil
+	local args = { "card", "--session", r.session }
+	if not full then
+		table.insert(args, "--cached")
+	end
+	waitingRead(args, function(data, err, cx)
+		if rail ~= r then
+			return
+		end
+		r.reading = false
+		local card = if data then data.card else nil
+		if type(card) == "table" and card.session_id == r.session then
+			r.card = card
+		r.seen = nil
+			if full then
+				r.fullBranch = val(card.branch)
+			end
+		else
+			r.err = err or "Could not read the session"
+		end
+		if cx then
+			drawRail(cx, r)
+		end
+	end)
+end
+
+local function refreshRail(cx: WindowCx)
+	if not rail then
+		return
+	end
+	local pane, info, session, renamePid = railTarget(cx)
+	local cwd = if info then info.cwd else nil
+	if rail.pane ~= pane or rail.session ~= session or rail.cwd ~= cwd or rail.renamePid ~= renamePid then
+		rail = { pane = pane, session = session, cwd = cwd, renamePid = renamePid }
+	end
+	local r = rail
+	local now = os.time()
+	if pane then
+		local sig = cardSig(session, pane)
+		local revision = tern.kv.get("sidebarRevision")
+		if r.sig == sig and r.gitAt and now - r.gitAt < CARD_LOCAL_S
+			and r.revision == revision and r.minute == now // 60
+			and r.summary == summarySig and r.title == info.title and r.model and r.model.focusDirect == (opened == nil) then
+			return
+		end
+		r.summary, r.title = summarySig, info.title
+		r.revision, r.minute = revision, now // 60
+		if not r.reading and (r.sig ~= sig or now - r.cachedAt >= CARD_LOCAL_S) then
+			if r.sig ~= sig then
+				r.progress, r.seen = nil, nil
+				local record = waitingRecord(pane)
+				r.card = if record and record.session_id == session and waitingEntry(pane) then record else nil
+			end
+			r.sig, r.cachedAt = sig, now
+			if session then
+				readRail(r, false)
+			end
+		end
+		if not r.gitAt or now - r.gitAt >= CARD_LOCAL_S then
+			r.gitAt = now
+			readBranch(cx, pane, function(branch, nextCx)
+				if rail == r then
+				r.branch, r.gitRead = branch, true
+					drawRail(nextCx, r)
+				end
+			end)
+		end
+	end
+	drawRail(cx, r)
+end
+
+-- The dashboard is a temporary sidebar: focus landing anywhere else (another
+-- pane, another tab, a session it switched to) closes it.
+tern.on("focus", function(ev, cx)
+	remember(cx, ev.pane)
+	local ok, err = pcall(refreshRail, cx)
+	if not ok then tern.log.error("sterna: sidebar refresh:", err) end
+	local info = ev.pane and paneInfo(cx, ev.pane)
+	if not info or info.block == KIND then
+		return
+	end
+	for _, p in cx.session:panes() do
+		if p.block == KIND then
+			closePane(cx, p.pane)
+		end
+	end
+	-- The first focus after a wait fired brings the session card, once: `poll`
+	-- forgets the pane when the host publishes it as seen.
+	local entry = waitingEntry(ev.pane)
+	if entry and entry.unseen and not seenAsked[ev.pane] then
+		seenAsked[ev.pane] = true
+		afterRestore(cx, function(cx2)
+			openCard(cx2, ev.pane)
+		end)
+	end
+end)
+
+local function jumpRail(cx: WindowCx, pane: number)
+	afterRestore(cx, function(nextCx)
+		local p = paneInfo(nextCx, pane)
+		if not p or not onLocalHost(nextCx) then
+			return
+		end
+		focusPane(nextCx, pane, p)
+	end)
+end
+
+local function railEvent(ev, cx: WindowCx)
+	if ev.ev == "hide" then
+		rail = nil
+		mounts.unmount("rail")
+		return
+	end
+	if ev.ev == "settings" then
+		openSettings(cx, "sidebar")
+		return
+	end
+	if ev.ev == "dashboard" then
+		local tab = ev.value
+		if tab == "usage" or tab == "agents" or tab == "waiting" or tab == "history" then
+			toggle(cx, tab)
+		end
+		return
+	end
+	local r = rail
+	if not r or not r.model or not onLocalHost(cx) then
+		return
+	end
+	if ev.ev == "jump" then
+		for _, row in r.model.agents do
+			if row.pane == tonumber(ev.value) then
+				jumpRail(cx, row.pane)
+				return
+			end
+		end
+		return
+	end
+	local pane, _, session, renamePid = railTarget(cx)
+	if not pane or pane ~= r.pane or session ~= r.session or renamePid ~= r.renamePid or ev.value ~= r.model.version then
+		cx:toast("info", "Sterna: the session changed. Choose the action again.")
+		refreshRail(cx)
+		if rail == r then mounts.update("rail", r.model) end
+		return
+	end
+	if ev.ev == "rename" then
+		if session and renamePid then
+			waitingSend("regenerate title", { "rename-request", "--session", session, "--pane", tostring(pane), "--pid", tostring(renamePid) })
+		end
+	elseif ev.ev == "link" then
+		local link = r.model.links[tonumber(ev.key)]
+		if link then
+			cx:open(link.url)
+		end
+	elseif ev.ev == "details" then
+		toggleCardOn(cx, pane, session)
+	elseif ev.ev == "aside" then
+		setAside(cx)
+	elseif ev.ev == "refresh" and session and not r.reading then
+		r.gitAt = nil
+		readRail(r, true)
+		refreshRail(cx)
+	elseif ev.ev == "action" or ev.ev == "stop" then
+		local entry = waitingEntry(pane)
+		if not entry or entry.session ~= session or (ev.ev ~= "stop" and r.sig ~= cardSig(session, pane)) then
+			cx:toast("info", "Sterna: the waits changed. Choose the action again.")
+			refreshRail(cx)
+			if rail == r then mounts.update("rail", r.model) end
+			return
+		end
+		if ev.ev == "stop" and ev.key ~= "card_stop_all" then
+			for _, wait in r.model.waits do
+				if wait.id == ev.key then
+					waitingSend("stop", targetArgs("stop", pane, session, { "--wait", ev.key }))
+					return
+				end
+			end
+		else
+			for _, action in r.model.actions do
+				if action.id ~= ev.key then
+					continue
+				end
+				if ev.key == "card_stop_all" and ev.ev == "stop" then
+					stopAll(targetArgs("stop", pane, session, { "--all" }), waitSet(r.model.waits))
+				elseif ev.key == "card_seen" then
+					local sig = r.sig
+					local seen = {}
+					for _, wait in r.card.on_you or {} do seen[wait.id] = true end
+					r.progress = "Marking seen…"
+					drawRail(cx, r)
+					waitingCli(targetArgs("mark-seen", pane, session), function(data, err, nextCx)
+						if not data then waitingFailed("seen", err, nextCx) end
+						if rail ~= r or r.sig ~= sig or not nextCx then return end
+						r.progress = nil
+						if data then
+							r.seen = seen
+							r.cachedAt = 0
+						end
+						drawRail(nextCx, r)
+					end)
+					return
+				elseif ev.key ~= "card_stop_all" then
+					cardAction(cx, pane, entry, ev.key)
+					r.summary = nil
+					refreshRail(cx)
+					return
+				end
+			end
+		end
+	end
+end
+
+tern.command({ id = "sidebar", title = "Sterna: Toggle session sidebar", icon = "users", keys = { "ctrl+alt+e" }, run = function(cx)
+	if rail then
+		rail = nil
+		mounts.unmount("rail")
+		return
+	end
+	if not mounts.active() then
+		cx:toast("info", "Sterna: link the native sidebar plugin", "tern plugin link " .. tern.plugin.dir .. "/native")
+		return
+	end
+	mounts.mount("rail", {
+		slot = "sidebar.panel", model = { title = "Session", agents = {} }, event = railEvent,
+		closed = function(reason, err, nextCx)
+			rail = nil
+			if reason == "failed" then
+				waitingFailed("session sidebar", err, nextCx)
+			end
+		end,
+	})
+	rail = {}
+	refreshRail(cx)
+	publishPanes(cx)
+end })
+
 local function poll(cx: WindowCx?)
 	local s = tern.kv.get("summary")
 	local sig = if s ~= nil then tern.json.encode(s) else ""
@@ -2837,7 +3337,7 @@ local function poll(cx: WindowCx?)
 	end
 	if cx then
 		restoreLayout(cx)
-		for _, step in { waitingRequest, closeDone, dropOrphanCards, lead, publishPanes, refreshCards } do
+		for _, step in { waitingRequest, closeDone, dropOrphanCards, lead, publishPanes, refreshCards, refreshRail } do
 			local ok, err = pcall(step, cx)
 			if not ok then
 				tern.log.error("sterna:", err)

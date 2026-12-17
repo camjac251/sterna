@@ -48,6 +48,116 @@ do (function()
 		table.clear(heldSince)
 	end
 
+	check("sidebar groups interleaved checkouts, preserving attention and pane identity", function()
+		fresh()
+		local cx = fakeCx("w", "local", { { pane = 9 }, { pane = 2 }, { pane = 3, parked = true }, { pane = 4 } })
+		fake.kv.sidebarRows = {
+			{ pane = 9, folder = "app", cwd = "/one/app", state = "working", interacted = 30000 },
+			{ pane = 2, folder = "lib", cwd = "/one/lib", state = "idle" },
+			{ pane = 3, folder = "app", cwd = "/one/app", state = "idle" },
+			{ pane = 4, folder = "app", cwd = "/two/app", state = "working" },
+			{ pane = 8, folder = "remote" },
+		}
+		local s = { waiting = { panes = { ["2"] = { on_me = true } } } }
+		local rows = railAgents(cx, s, 150)
+		assert(#rows == 4 and rows[1].pane == 9 and rows[1].age == "2m" and rows[2].pane == 3)
+		assert(rows[1].project == rows[2].project and rows[2].state == "parked")
+		assert(rows[3].project == "lib" and rows[3].onMe and not rows[4].onMe)
+		assert(rows[4].project ~= rows[1].project and rows[4].pane == 4)
+		assert(#railAgents(fakeCx("r", "remote", { { pane = 9 } }), s, 150) == 0)
+	end)
+
+	check("focus switches the sidebar before a timer or a stale card can reply", function()
+		fresh()
+		local cx = fakeCx("w", "local", { { pane = 1, title = "First" }, { pane = 2, title = "Second" } })
+		local focused = 1
+		function cx.session.focused() return focused end
+		fake.kv.paneSessions = { ["1"] = { provider = "omp", session = "a" }, ["2"] = { provider = "omp", session = "b" } }
+		fake.mounts.rail = {}
+		rail = {}
+		refreshRail(cx)
+		local first = rail
+		focused = 2
+		fake.handlers.focus({ pane = 2 }, cx)
+		local shown = fake.mounts.rail.model
+		assert(shown.pane == 2 and shown.title == "Second" and not shown.refresh)
+		drawRail(cx, first)
+		assert(fake.mounts.rail.model.pane == 2 and shown.title == "Second")
+		rail = nil
+	end)
+
+	check("a title click cannot rename the replacement omp in the same pane", function()
+		fresh()
+		local pane = { pane = 1, title = "First", kind = "agent" }
+		local cx = fakeCx("w", "local", { pane })
+		fake.kv.summary = {}
+		fake.kv.sidebarRows = { { pane = 1, provider = "omp", title = "First", folder = "app" } }
+		function cx.session.focused() return 1 end
+		fake.mounts.rail = {}
+		local function publish(pid)
+			fake.kv.waitingView = { extension_panes = { ["1"] = { session = "a", rename_pid = pid } } }
+		end
+		rail = {}
+		publish(42)
+		refreshRail(cx)
+		local click = { ev = "rename", key = "rename", value = fake.mounts.rail.model.version }
+		publish(43)
+		railEvent(click, cx)
+		for _, call in fake.runsOf("sterna_waiting.py") do
+			assert(not fake.has(call.argv, "rename-request"))
+		end
+		click.value = fake.mounts.rail.model.version
+		railEvent(click, cx)
+		local calls = fake.runsOf("sterna_waiting.py")
+		local args = calls[#calls].argv
+		assert(fake.has(args, "rename-request") and fake.has(args, "43") and fake.has(args, "a"))
+		pane.title = "Regenerated title"
+		refreshRail(cx)
+		local shown = fake.mounts.rail.model
+		assert(shown.title == pane.title and shown.agents[1].title == pane.title)
+		rail = nil
+	end)
+
+	check("sidebar offers manual GitHub refresh only for PR and issue links", function()
+		fresh()
+		local info = { pane = 1, title = "Session" }
+		local cx = fakeCx("w", "local", { info })
+		local card = { links = { { url = "https://github.com/example/project" } } }
+		local r = { pane = 1, session = "a", card = card }
+		assert(not railModel(cx, r, info).refresh)
+		card.links[1].url ..= "/issues/32"
+		assert(railModel(cx, r, info).refresh)
+		card.links = {}
+		card.prs = { { number = 11, url = "https://github.com/example/project/pull/11" } }
+		assert(railModel(cx, r, info).refresh)
+	end)
+
+	check("a failed sidebar update does not strand a dashboard on focus loss", function()
+		fresh()
+		local cx = fakeCx("w", "local", { { pane = 1, title = "Shell" }, { pane = 9, block = KIND } })
+		function cx.session.focused() return 1 end
+		local closed
+		function cx.layout.close(_, id) closed = id end
+		local saved = mounts.update
+		mounts.update = function() error("renderer disconnected") end
+		rail = {}
+		fake.handlers.focus({ pane = 1 }, cx)
+		rail, mounts.update = nil, saved
+		assert(closed == 9, "dashboard still open after focusing the shell")
+	end)
+
+	check("sidebar opens a parked single-pane tab even when it cannot split it out", function()
+		fresh()
+		local pane = { pane = 4, parked = true }
+		local cx = fakeCx("w", "local", { pane })
+		local focused
+		function cx.layout.unpark() pane.parked = false; return true end
+		function cx.layout.move_to_new_tab() return nil, "already the only block of a tab" end
+		function cx.layout.focus(_, id) focused = id end
+		jumpRail(cx, 4)
+		assert(focused == 4 and not pane.parked and #cx.toasts == 0)
+	end)
+
 	check("colorTabs: drops its key once it colors no tab", function()
 		fresh()
 		fake.kv["waitingTabs:w1"] = { 3 }
@@ -134,22 +244,13 @@ do (function()
 		assert(#acks == 1 and fake.has(acks[1].argv, "failed"), "acks: " .. #acks)
 	end)
 
-	check("card_stop_all: a card drawn before a plugin reload arms once its read draws it", function()
+	check("Stop after reload requires a positive answer for the same session", function()
 		fresh()
 		table.clear(cardLive) -- the reload: this window drew nothing yet
-		local card = { session_id = "s1", pane = 5, waits = { { id = "w1" } }, stoppable = 1, has_record = true }
 		fake.kv.summary = { waiting = { panes = { ["5"] = { session = "s1" } } } }
 		local about = CARD_ABOUT .. "5 for session s1. Seen…"
 		local cx = fakeCx("w1", "local", { { pane = 5, tab = 1 }, { pane = 9, tab = 1 } })
-		local docks: { any } = {}
-		cx.canvas = {
-			list = function()
-				return { { pane = 9, owner = "sterna", about = about } }
-			end,
-			set = function(_, _pane: number, change: any)
-				table.insert(docks, change.dock)
-			end,
-		}
+		cx.canvas = { list = function() return { { pane = 9, owner = "sterna", about = about } } end }
 		local closed = false
 		cx.layout.close = function()
 			closed = true
@@ -166,17 +267,71 @@ do (function()
 		end
 		refreshCards(cx) -- the first poll takes the card over
 		press()
-		press() -- before the card shows "Press again": no stop yet
-		assert(stops() == 0 and not closed, "stopped under the unarmed label")
-		local runs = fake.runsOf("sterna_waiting.py")
-		assert(#runs == 1 and fake.has(runs[1].argv, "--cached"), "card reads: " .. #runs)
-		runs[1].cx = cx
-		local err = fake.answer(runs[1], { stdout = fake.json({ ok = true, card = card }) })
-		assert(err == nil, err)
-		local label = fake.text(docks[#docks])
-		assert(string.find(label, "Press again to stop 1 wait", 1, true), "dock: " .. label)
+		press() -- repeating the original click is not confirmation
+		assert(stops() == 0 and not closed, "a repeated press stopped waits")
+		fake.mounts.confirm.event({ key = "stop", ev = "answer", value = "cancel" }, cx)
+		assert(stops() == 0 and not closed, "cancel stopped waits")
 		press()
-		assert(stops() == 1 and closed, "the armed press did not stop the waits")
+		fake.kv.summary.waiting.panes["5"].session = "other"
+		fake.mounts.confirm.event({ key = "stop", ev = "answer", value = "confirm" }, cx)
+		assert(stops() == 0 and not closed, "stopped a replacement session")
+		assert(#fake.runsOf("sterna_waiting.py") == 0, "replacement session must not even be queried")
+	end)
+
+	check("dashboard Stop cannot end a wait added or replaced while confirming", function()
+		for _, current in { { { id = "w1" }, { id = "w2" } }, { { id = "w2" } } } do
+			fresh()
+			lastWaitingRequest = nil
+			local cx = fakeCx("w", "local", { { pane = 9, block = KIND } })
+			fake.kv.waitingRequest = {
+				pane = 9, op = "stop", seq = 1, text = "sample", waits = { { id = "w1" } },
+				args = { "stop", "--pane", "5", "--all" },
+			}
+			waitingRequest(cx)
+			fake.mounts.confirm.event({ key = "stop", ev = "answer", value = "confirm" }, cx)
+			local read = fake.runsOf("sterna_waiting.py")[1]
+			assert(fake.has(read.argv, "list"))
+			read.cx = cx
+			assert(not fake.answer(read, { stdout = fake.json({ ok = true, panes = { { pane = 5, waits = current } } }) }))
+			assert(#fake.runsOf("sterna_waiting.py") == 1 and #cx.toasts == 1, "stopped a changed set of waits")
+		end
+	end)
+
+	check("Seen leaves unrelated waits stoppable before publication", function()
+		fresh()
+		local info = { pane = 1, title = "Session" }
+		local cx = fakeCx("w", "local", { info })
+		function cx.session.focused() return 1 end
+		fake.mounts.rail = {}
+		fake.kv.summary = { waiting = { panes = { ["1"] = { session = "a", on_me = true } } } }
+		local card = { session_id = "a", pane = 1, live = true, on_you = { { id = "w1" } },
+			waits = { { id = "w1", label = "Review" }, { id = "w2", label = "Watch" } } }
+		fake.kv.waitingView = { sessions = { card } }
+		rail = { pane = 1, session = "a", card = card, sig = cardSig("a", 1) }
+		drawRail(cx, rail)
+		railEvent({ key = "card_seen", ev = "action", value = rail.model.version }, cx)
+		local call = fake.runsOf("sterna_waiting.py")[1]
+		call.cx = cx
+		assert(fake.has(call.argv, "mark-seen") and not fake.answer(call, { stdout = fake.json({ ok = true }) }))
+		local remaining = fake.mounts.rail.model.waits
+		rail = nil
+		assert(#remaining == 1 and remaining[1].id == "w2")
+	end)
+
+	check("a card clears a stale branch when its pane leaves a repository", function()
+		fresh()
+		local cx = fakeCx("w", "local", { { pane = 1 } })
+		local about = CARD_ABOUT .. "1 for session a. Seen…"
+		local rendered
+		cx.canvas = {
+			list = function() return { { pane = 2, owner = "sterna", about = about } } end,
+			set = function(_, _, opts) rendered = fake.text(opts.view) end,
+		}
+		cx.git = { repo = function() return { next = function(_, cb) cb(nil, "not a repository", cx) end } end }
+		cardLive[2] = { shown = { branch = "obsolete-branch" } }
+		refreshBranch(cx, 2, 1)
+		assert(rendered and not string.find(rendered, "obsolete-branch", 1, true))
+		cardLive[2] = nil
 	end)
 
 	check("card_close_session: a closable session's card closes its pane; park only parks it", function()
@@ -193,7 +348,7 @@ do (function()
 		end
 		local function dock(verdict: string): string
 			local card = { session_id = "s1", waits = { { id = "w1" } }, has_record = true, close = { verdict = verdict, text = "x" } }
-			return fake.text(cardDock(cx, 5, card, false))
+			return fake.text(cardDock(cx, 5, card))
 		end
 		assert(string.find(dock("safe"), "Close session", 1, true), "safe: " .. dock("safe"))
 		assert(string.find(dock("park"), "Park session", 1, true), "park: " .. dock("park"))
@@ -235,7 +390,7 @@ do (function()
 		end
 		local function dock(reason: string): string
 			local card = { session_id = "s1", waits = { { id = "w1" } }, has_record = true, close = { verdict = "park", reason = reason, text = "x" } }
-			return fake.text(cardDock(cx, 5, card, false))
+			return fake.text(cardDock(cx, 5, card))
 		end
 		local function arm()
 			fake.handlers.canvas_action({ pane = 9, owner = "sterna", act = "card_close_done", about = about }, cx)

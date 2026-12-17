@@ -1,5 +1,6 @@
 do (function()
 	local provenance = {
+		["Stop requires a separate confirmation and acts once on the selected session"] = "735849b",
 		["user-opened cards focus and prefer the pane extension over a stale scan"] = "68d37c1,eda5255",
 		["manual Resume coalesces clicks throughout reservation and retries"] = "59c71d7,ab89d71,575425b",
 		["blocked automatic resumes wait, retry, and expire including reboot stamps"] = "59c71d7,ab89d71,575425b",
@@ -320,6 +321,31 @@ do (function()
 		toggleCardOn(cx, pane)
 		request(cx, "open", { card = true }, draw(1, 99999))
 		assert(#cx.openedCards == 3 and cx.openedCards[3].focus and cx.focused == cx.nextPane, "dashboard Card request opened a click-through glance")
+	end)
+
+	generated("Stop requires a separate confirmation and acts once on the selected session", function(draw)
+		local pane = draw(1, 500)
+		local cx = context(pane)
+		local session = "s" .. draw(1, 99999)
+		local about = CARD_ABOUT .. pane .. " for session " .. session .. ". Seen…"
+		cx.canvases = { { pane = cx.nextPane, owner = "sterna", about = about } }
+		fake.kv.summary = { waiting = { panes = { [tostring(pane)] = { session = session } } } }
+		local record = { session_id = session, pane = pane, live = true, waits = { { id = "w1" }, { id = "w2" } } }
+		fake.kv.waitingView = { sessions = { record } }
+		refreshCards(cx)
+		local function press() fake.handlers.canvas_action({ pane = cx.nextPane, owner = "sterna", act = "card_stop_all", about = about }, cx) end
+		for _ = 1, draw(2, 6) do press() end
+		assert(#matching("sterna_waiting.py", "stop") == 0 and #cx.closed == 0, "stopped under the unarmed label")
+		local confirm = fake.mounts.confirm.event
+		fake.kv.summary.waiting.health = { text = "Last check: one minute ago" }
+		for _ = 1, draw(2, 5) do confirm({ key = "stop", ev = "answer", value = "confirm" }, cx) end
+		local reads = matching("sterna_waiting.py", "list")
+		assert(#reads == 1, "replayed confirmation checked more than once")
+		record.waits = { { id = "w2" }, { id = "w1" } }
+		answer(reads[1], { stdout = fake.json({ ok = true, sessions = { record } }) }, cx)
+		local stops = matching("sterna_waiting.py", "stop")
+		answer(stops[1], { stdout = fake.json({ ok = true }) }, cx)
+		assert(#stops == 1 and fake.has(stops[1].argv, session) and fake.has(stops[1].argv, "--all") and #cx.closed == 1, "confirmation did not stop that session exactly once")
 	end)
 
 	generated("parked sole-tab sessions open without a false failure toast", function(draw)

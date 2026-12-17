@@ -1,0 +1,2 @@
+/* Only the native alert paints; its owner needs a box, not a second dialog. */
+.sterna-stop-anchor { position: fixed; top: 50%; left: 50%; width: 1px; height: 1px; }
