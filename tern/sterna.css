@@ -1,12 +1,12 @@
-/* Sterna dashboard, scoped to the block's regions; the rules after it also reach the session card. */
-
-[data-surface='plugin.sterna.dashboard'] {
+/* Dashboard regions only. The session card and omp composer live outside the block. */
+@scope ([data-surface='plugin.sterna.dashboard']) {
 	/* Agents and History: the list takes all the height under the tabs and filter.
 	   The region sizes its content to fit, so `.cb-fill` takes the region's box. */
-	&.sf-main {
+	:scope.sf-main {
 		position: relative;
 	}
 	.cb-fill {
+		container: sterna-list / inline-size;
 		position: absolute;
 		top: 6px;
 		right: 0;
@@ -59,22 +59,25 @@
 	}
 
 	/* Working and blocked sessions: a tinted row with a bar on the left. */
-	.sf-item[data-tone='success'] {
+	:scope .sf-item[data-tone='success'] {
 		background: rgb(from var(--sf-ok) r g b / 7%);
 		box-shadow: inset 2px 0 0 var(--sf-ok);
 	}
-	.sf-item[data-tone='error'] {
+	:scope .sf-item[data-tone='error'] {
 		background: rgb(from var(--sf-bad) r g b / 9%);
 		box-shadow: inset 2px 0 0 var(--sf-bad);
 	}
 	/* Waiting: a session whose next step is mine. */
-	.sf-item[data-tone='warning'] {
+	:scope .sf-item[data-tone='warning'] {
 		background: rgb(from var(--sf-warn) r g b / 8%);
 		box-shadow: inset 2px 0 0 var(--sf-warn);
 	}
 	/* A working session's dot pulses; a fulfilled wait has nothing left to do. */
 	.sf-item[data-tone='success']:not([data-role='sterna.waiting']) .sf-item-label .sf-t-success:first-child {
 		animation: sterna-pulse 1.6s ease-in-out infinite;
+		@media (prefers-reduced-motion: reduce) {
+			animation: none;
+		}
 	}
 	.sf-item[data-role='sterna.old'] {
 		opacity: .55;
@@ -126,6 +129,35 @@
 		font-size: 12px;
 		min-width: 18px;
 	}
+
+	/* The About page's logo (prefs.layer): centered on the page, not in a card. */
+	:scope .pf-sec[data-sec='about.logo'] .pf-preview {
+		background: none;
+		border: none;
+		box-shadow: none;
+		padding: 0;
+		display: flex;
+		justify-content: center;
+	}
+}
+
+/* The close mark, location and due time no longer fit in the value's 40% column.
+   Give them a line under the title; thread details remain in the open wait. */
+@container sterna-list (width < 400px) {
+	.sf-item[data-role='sterna.waiting'] {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		row-gap: 0;
+
+		> .sf-item-detail {
+			display: none;
+		}
+		> .sf-item-value {
+			grid-column: 2;
+			max-width: 100%;
+			text-align: left;
+		}
+	}
 }
 
 /* Waiting tab and session card (a canvas, outside the block): a PR the session
@@ -158,6 +190,7 @@
    rule for `omp.composer.focus`), with room under it for the meters drawn over the box's top edge. */
 .sf-row[data-role^='sterna.wait-row'] {
 	--tc: var(--t3);
+	container: sterna-composer / inline-size;
 	box-sizing: border-box;
 	flex: none;
 	min-width: 0;
@@ -200,14 +233,23 @@
 	margin-right: 0;
 }
 
-/* The About page's logo (prefs.layer): centered on the page, not in a card. */
-[data-surface='plugin.sterna.dashboard'] .pf-sec[data-sec='about.logo'] .pf-preview {
-	background: none;
-	border: none;
-	box-shadow: none;
-	padding: 0;
-	display: flex;
-	justify-content: center;
+/* Keep the sentence, outcome mark and close verdict in a narrow split. */
+@container sterna-composer (width < 400px) {
+	[data-role='sterna.wait-text'] .sf-t-muted {
+		display: none;
+	}
+}
+
+/* Only newly displayed waits fade in, not each refresh of their countdown. */
+.sf-item[data-role='sterna.waiting'],
+.sf-row[data-role^='sterna.wait-row'] {
+	transition: opacity 140ms ease-out;
+	@starting-style {
+		opacity: .55;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		transition: none;
+	}
 }
 
 @keyframes sterna-pulse {
