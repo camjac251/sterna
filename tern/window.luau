@@ -808,7 +808,9 @@ local function cardSig(session: string?, owner: number): string
 			end
 		end
 	end
-	return ""
+	-- A new omp pane can have a heartbeat before the first agent scan, with no
+	-- waits to change the signature when its session metadata arrives.
+	return if session and paneSession(owner) == session then "tracked" else ""
 end
 
 -- A section of the card: a strong head at the left, its rows indented under it on a

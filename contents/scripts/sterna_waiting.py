@@ -6515,7 +6515,9 @@ def cmd_card(args: argparse.Namespace) -> dict:
     row = agents.live.get(session) or agents.closed.get(session) or {}
     transcript = omp.transcript(session)
     pinned = session in omp.pins()
-    if not (record or row or transcript or pinned):
+    # omp announces a new session before it writes a transcript or the agent scan sees it.
+    starting = not (record or row or transcript or pinned)
+    if starting and not _extension_fresh(state, session, now):
         raise BadInput(f"unknown session: {session}")
     cache = PrCache(scan=not args.cached)
     if not args.cached:
@@ -6531,6 +6533,9 @@ def cmd_card(args: argparse.Namespace) -> dict:
         cache = PrCache()
     facts.prefetch([session])
     view = _session_view(session, record, facts, pinned, state, now, cache)
+    if starting:
+        # Let the pane supply the title rather than showing a fragment of the session id.
+        view.update(live=True, title=None)
     cache.save()
     _overlay_recap(view, session, transcript)
     messages = _tail_messages(transcript) if transcript is not None else []

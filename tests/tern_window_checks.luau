@@ -86,6 +86,31 @@ do (function()
 		rail = nil
 	end)
 
+	check("a new session gains its first recap without a focus change", function()
+		fresh()
+		local cx = fakeCx("w", "local", { { pane = 1, title = "Live title" } })
+		function cx.session.focused() return 1 end
+		fake.mounts.rail = {}
+		fake.kv.waitingView = { extension_panes = { ["1"] = { session = "new" } } }
+		rail = {}
+		local function respond(recap)
+			local runs = fake.runsOf("sterna_waiting.py")
+			local read = runs[#runs]
+			assert(read and not read.answered, "no card read for the new session data")
+			read.cx = cx
+			local card = { session_id = "new", pane = 1, live = true, recap = recap }
+			assert(not fake.answer(read, { stdout = fake.json({ ok = true, card = card }) }))
+		end
+		refreshRail(cx)
+		respond(nil)
+		assert(fake.mounts.rail.model.title == "Live title" and not fake.mounts.rail.model.status)
+		fake.kv.paneSessions = { ["1"] = { provider = "omp", session = "new" } }
+		refreshRail(cx)
+		respond("First recap")
+		assert(fake.mounts.rail.model.recap == "First recap")
+		rail = nil
+	end)
+
 	check("a title click cannot rename the replacement omp in the same pane", function()
 		fresh()
 		local pane = { pane = 1, title = "First", kind = "agent" }

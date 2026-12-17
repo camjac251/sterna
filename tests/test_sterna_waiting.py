@@ -3562,6 +3562,22 @@ class CardTests(SessionPrCase):
     def card(self, sid: str = SID) -> dict:
         return self.run_cli("card", "--session", sid)["card"]
 
+    def test_new_session_has_a_card_before_its_first_message(self) -> None:
+        self.heartbeat(SID, "--pane", "40")
+        for card in (self.cached(), self.card()):
+            self.assertEqual((card["session_id"], card["pane"]), (SID, 40))
+            self.assertTrue(card["live"])
+            self.assertIsNone(card["title"])
+            self.assertEqual(card["waits"], [])
+        self.assertNotIn(SID, self.state()["sessions"])
+        self.agents(SID)
+        self.assertEqual(self.cached()["recap"], "live recap")
+
+    def test_expired_heartbeat_alone_does_not_identify_a_card(self) -> None:
+        self.heartbeat(SID, "--pane", "40")
+        self.advance(seconds=waiting.EXTENSION_FRESH_S + 1)
+        self.run_cli("card", "--session", SID, "--cached", expect=2)
+
     def test_a_live_session_without_a_record(self) -> None:
         payload = {"agents": [{
             "sessionId": SID, "provider": "omp", "cwd": "/nowhere", "state": "working",

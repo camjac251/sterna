@@ -27,6 +27,7 @@
 
 ### Fixes
 
+- New omp sessions show their title and first recap without a tab switch.
 - Stop wait asks for confirmation in the sidebar header without blocking the terminal.
 - Update commands work when the checkout path ends in a space.
 
