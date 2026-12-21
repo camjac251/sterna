@@ -187,6 +187,14 @@ steps or, once installed, its project page.
   tern plugin link ~/.omp/plugins/node_modules/omp-stretch/tern-plugin
   ```
 
+- **[tern-focus-widen](https://github.com/materemias/tern-focus-widen).** In a
+  tab with four or more columns, the focused one widens and the others step
+  aside. Sterna's dashboard column keeps its width.
+
+  ```sh
+  tern plugin install github.com/materemias/tern-focus-widen
+  ```
+
 - **[omp-compact](https://github.com/arksdev/omp-compact).** Folds omp's tool
   log to one line per action and keeps the verified file and Git changes.
   With omp-stretch as well, the tools fold and the reply opens at its gist, so
