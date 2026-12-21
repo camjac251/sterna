@@ -54,7 +54,6 @@ local function pythonPath(): { string }
 end
 
 local PYTHON = pythonPath()
-local SCRIPTS = tern.plugin.dir .. "/../contents/scripts"
 -- As the helpers' state_paths.state_dir(): an absolute XDG_STATE_HOME, else
 -- %LOCALAPPDATA% on Windows, else ~/.local/state.
 local XDG_STATE = tern.getenv("XDG_STATE_HOME") or ""
@@ -217,12 +216,8 @@ end
 
 -- Small helpers -------------------------------------------------------------
 
-local function val(x: any): any
-	if x == tern.json.null then
-		return nil
-	end
-	return x
-end
+local common = require("./common")
+local val, epoch, firstLine = common.val, common.epoch, common.firstLine
 
 local function str(x: any): string
 	x = val(x)
@@ -230,32 +225,6 @@ local function str(x: any): string
 		return ""
 	end
 	return tostring(x)
-end
-
--- Seconds since the epoch of an ISO 8601 time; without an offset it counts as UTC.
-local function epoch(iso: any): number?
-	if type(iso) ~= "string" then
-		return nil
-	end
-	local y, m, d, hh, mm, ss = string.match(iso, "^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-	if not y then
-		return nil
-	end
-	local year, month, day = tonumber(y) :: number, tonumber(m) :: number, tonumber(d) :: number
-	if month <= 2 then
-		year -= 1
-	end
-	local era = year // 400
-	local yoe = year - era * 400
-	local doy = (153 * (if month > 2 then month - 3 else month + 9) + 2) // 5 + day - 1
-	local doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
-	local sign, offsetH, offsetM = string.match(iso, "([+-])(%d%d):?(%d%d)$")
-	local offset = if sign then (tonumber(offsetH) :: number) * 3600 + (tonumber(offsetM) :: number) * 60 else 0
-	return (era * 146097 + doe - 719468) * 86400
-		+ (tonumber(hh) :: number) * 3600
-		+ (tonumber(mm) :: number) * 60
-		+ (tonumber(ss) :: number)
-		- (if sign == "-" then -offset else offset)
 end
 
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
@@ -611,21 +580,9 @@ local function renderAll()
 end
 
 local function python(script: string, args: { string }, timeout: number, done: (ProcessResult) -> ())
-	local argv = table.clone(PYTHON)
-	table.insert(argv, SCRIPTS .. "/" .. script)
-	for _, a in args do
-		table.insert(argv, a)
-	end
-	local ok, err = pcall(tern.process.run, argv, { timeout_ms = timeout }, function(res: ProcessResult)
+	common.python(table.clone(PYTHON), script, args, timeout, function(res: ProcessResult)
 		done(res)
 	end)
-	if not ok then
-		done({ status = -1, stdout = "", stderr = tostring(err), timed_out = false })
-	end
-end
-
-local function firstLine(text: string): string
-	return string.match(text, "[^\n]+") or ""
 end
 
 -- Usage math, ported from Usage.js and main.qml -----------------------------
@@ -4054,12 +4011,12 @@ local function tabsNode(b: Block): Node
 	local counts = { agents = #liveAgents(), waiting = onMe, history = #reboot + #exited }
 	local items = {}
 	for _, id in store.tabs() do
-		local label: { any } = { ui.span(TAB_NAMES[id]) }
+		local item: { [string]: any } = { id = id, label = TAB_NAMES[id] }
 		if counts[id] then
 			local alert = (id == "history" and #reboot > 0) or (id == "waiting" and onMe > 0)
 			table.insert(label, ui.span(" " .. counts[id], if alert then "warning" else "muted"))
 		end
-		table.insert(items, { id = id, label = label })
+		table.insert(items, item)
 	end
 	return ui.node("tabs", { key = "tabs", items = items, active = b.tab })
 end

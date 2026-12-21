@@ -21,7 +21,7 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Compile the Tern plugin
-        run: luau-compile --null tern/host.luau tern/window.luau
+        run: luau-compile --null tern/common.luau tern/host.luau tern/window.luau
       - name: Build native package
         run: |
           cmake -S . -B build -DSTERNA_BUILD_TESTS=ON

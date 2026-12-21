@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from props import fixes, given, property_settings, st
+from test_tern_luau import fake_tern
 
 ROOT = Path(__file__).resolve().parents[1]
 LUAU = shutil.which("luau")
@@ -32,7 +33,7 @@ def luau(value):
 class StartupProperties(unittest.TestCase):
     def run_startup(self, preload, assertions):
         source = "\n".join([
-            (ROOT / "tests/tern_fake.luau").read_text(encoding="utf-8"),
+            *fake_tern(),
             preload,
             (ROOT / "tern/host.luau").read_text(encoding="utf-8"),
             "do (function()\n" + assertions + "\nend)() end",

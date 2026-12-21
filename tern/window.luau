@@ -21,9 +21,10 @@
 -- daemon. Layout work therefore goes through the window API only.
 
 local mounts = require("./mounts")
+local common = require("./common")
+local val, epoch, firstLine = common.val, common.epoch, common.firstLine
 local KIND = "sterna.dashboard"
 local CANVAS_KIND = "tern.canvas"
-local SCRIPTS = tern.plugin.dir .. "/../contents/scripts"
 local WINDOWS = tern.runtime.os == "windows"
 -- The leader lease runs on os.clock(), Luau's seconds on the system's monotonic
 -- clock (not CPU time), as do the waits here: every VM on the machine, the host
@@ -520,10 +521,6 @@ end
 
 -- Waiting: the CLI ---------------------------------------------------------------
 
-local function firstLine(text: string): string
-	return string.match(text, "[^\n]+") or ""
-end
-
 local function shellQuote(text: string): string
 	return "'" .. string.gsub(text, "'", "'\\''") .. "'"
 end
@@ -624,14 +621,7 @@ local function python(script: string, args: { string }, done: (ProcessResult, Wi
 	else
 		table.insert(argv, if type(prefix) == "string" then prefix elseif WINDOWS then "python" else "python3")
 	end
-	table.insert(argv, SCRIPTS .. "/" .. script)
-	for _, a in args do
-		table.insert(argv, a)
-	end
-	local ok, err = pcall(tern.process.run, argv, { timeout_ms = 30000 }, done)
-	if not ok then
-		done({ status = -1, stdout = "", stderr = tostring(err), timed_out = false }, nil)
-	end
+	common.python(argv, script, args, 30000, done)
 end
 
 -- One read-only CLI call; `done` gets the answer, or nil and the error.
@@ -763,10 +753,6 @@ local function setCloseWhenDone(cx: WindowCx, armed: { [string]: string })
 	tern.kv.set("closeWhenDone:" .. cx:window_key(), if next(armed) ~= nil then armed else nil)
 end
 
--- JSON null (`tern.json.null`, truthy) as nil, as in the host half.
-local function val(x: any): any
-	return if x == tern.json.null then nil else x
-end
 -- How often an open card reads local files anyway (times, agent state, last
 -- exchange), and how often it also asks GitHub (the status cache's interval).
 local CARD_LOCAL_S = 60
@@ -825,33 +811,6 @@ local function clipped(text: string, n: number): string
 		return flat
 	end
 	return string.sub(flat, 1, (utf8.offset(flat, n) or (n + 1)) - 1) .. "…"
-end
-
--- Seconds since the epoch of an ISO 8601 time; without an offset it counts as UTC.
--- A copy of the host half's: the halves share no code.
-local function epoch(iso: any): number?
-	if type(iso) ~= "string" then
-		return nil
-	end
-	local y, m, d, hh, mm, ss = string.match(iso, "^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-	if not y then
-		return nil
-	end
-	local year, month, day = tonumber(y) :: number, tonumber(m) :: number, tonumber(d) :: number
-	if month <= 2 then
-		year -= 1
-	end
-	local era = year // 400
-	local yoe = year - era * 400
-	local doy = (153 * (if month > 2 then month - 3 else month + 9) + 2) // 5 + day - 1
-	local doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
-	local sign, offsetH, offsetM = string.match(iso, "([+-])(%d%d):?(%d%d)$")
-	local offset = if sign then (tonumber(offsetH) :: number) * 3600 + (tonumber(offsetM) :: number) * 60 else 0
-	return (era * 146097 + doe - 719468) * 86400
-		+ (tonumber(hh) :: number) * 3600
-		+ (tonumber(mm) :: number) * 60
-		+ (tonumber(ss) :: number)
-		- (if sign == "-" then -offset else offset)
 end
 
 -- Largest unit only: "7m", "23h", "4d".
