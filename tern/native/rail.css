@@ -186,8 +186,8 @@
 	color: var(--accent);
 }
 .sterna-rail:not(:hover) .rail-title-line .rail-icon { opacity: 0; pointer-events: none; }
-.sterna-rail .rail-stop { color: var(--sf-bad, #ed6675); }
-.sterna-rail .rail-warning { color: var(--sf-warn, #df9d41); font-weight: 600; }
+.sterna-rail .rail-stop { color: var(--sf-c-error, #ed6675); }
+.sterna-rail .rail-warning { color: var(--sf-c-warning, #df9d41); font-weight: 600; }
 .sterna-rail .rail-agents-head {
 	flex: none;
 	padding: 5px 4px 2px;
@@ -205,21 +205,21 @@
 .sterna-rail .rail-project { color: var(--accent); font-weight: 600; margin-top: 2px; }
 .sterna-rail .rail-glyph { flex: 0 0 14px; text-align: center; }
 .sterna-rail .rail-attention { font-size: 11px; font-weight: 600; }
-.sterna-rail[data-status="color"] .rail-working { color: var(--sf-ok, #32b57d); }
-.sterna-rail[data-status="color"] .rail-blocked { color: var(--sf-bad, #ed6675); }
+.sterna-rail[data-status="color"] .rail-working { color: var(--sf-c-success, #32b57d); }
+.sterna-rail[data-status="color"] .rail-blocked { color: var(--sf-c-error, #ed6675); }
 .sterna-rail[data-status="color"] .rail-row:has(.rail-working) {
-	background: rgb(from var(--sf-ok, #32b57d) r g b / 10%);
-	border-left-color: var(--sf-ok, #32b57d);
+	background: rgb(from var(--sf-c-success, #32b57d) r g b / 10%);
+	border-left-color: var(--sf-c-success, #32b57d);
 }
 .sterna-rail[data-status="color"] .rail-row:has(.rail-blocked) {
-	background: rgb(from var(--sf-bad, #ed6675) r g b / 13%);
-	border-left-color: var(--sf-bad, #ed6675);
+	background: rgb(from var(--sf-c-error, #ed6675) r g b / 13%);
+	border-left-color: var(--sf-c-error, #ed6675);
 }
 .sterna-rail[data-status="color"] .rail-row:has(.rail-on-me) {
-	background: rgb(from var(--sf-warn, #df9d41) r g b / 14%);
-	border-left-color: var(--sf-warn, #df9d41);
+	background: rgb(from var(--sf-c-warning, #df9d41) r g b / 14%);
+	border-left-color: var(--sf-c-warning, #df9d41);
 }
-.sterna-rail[data-status="color"] .rail-on-me { color: var(--sf-warn, #b57816); }
+.sterna-rail[data-status="color"] .rail-on-me { color: var(--sf-c-warning, #b57816); }
 .sterna-rail[data-status="plain"] .rail-glyph { color: inherit; }
 .sterna-rail[data-status] .rail-row.rail-selected {
 	background: color-mix(in srgb, var(--accent) 17%, transparent);

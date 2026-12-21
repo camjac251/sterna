@@ -34,6 +34,11 @@
 		text-align: right;
 	}
 
+	/* Tabs: a count that needs you (rebooted sessions, waits on you) in the warning color. */
+	.sf-tab[data-tone='warning'] .kit-tab-badge {
+		color: var(--sf-c-warning);
+	}
+
 	/* Usage: the brighter tail of a bar is the recent share; the rest is dimmed. */
 	.sf-meter[data-role='sterna.bar'] .sf-mt-part.first:not(.last),
 	.sf-meter[data-role='sterna.bar-orange'] .sf-mt-part.first:not(.last) {
@@ -60,17 +65,17 @@
 
 	/* Working and blocked sessions: a tinted row with a bar on the left. */
 	:scope .sf-item[data-tone='success'] {
-		background: rgb(from var(--sf-ok) r g b / 7%);
-		box-shadow: inset 2px 0 0 var(--sf-ok);
+		background: rgb(from var(--sf-c-success) r g b / 7%);
+		box-shadow: inset 2px 0 0 var(--sf-c-success);
 	}
 	:scope .sf-item[data-tone='error'] {
-		background: rgb(from var(--sf-bad) r g b / 9%);
-		box-shadow: inset 2px 0 0 var(--sf-bad);
+		background: rgb(from var(--sf-c-error) r g b / 9%);
+		box-shadow: inset 2px 0 0 var(--sf-c-error);
 	}
 	/* Waiting: a session whose next step is mine. */
 	:scope .sf-item[data-tone='warning'] {
-		background: rgb(from var(--sf-warn) r g b / 8%);
-		box-shadow: inset 2px 0 0 var(--sf-warn);
+		background: rgb(from var(--sf-c-warning) r g b / 8%);
+		box-shadow: inset 2px 0 0 var(--sf-c-warning);
 	}
 	/* A working session's dot pulses; a fulfilled wait has nothing left to do. */
 	.sf-item[data-tone='success']:not([data-role='sterna.waiting']) .sf-item-label .sf-t-success:first-child {
@@ -173,12 +178,12 @@
 	border-radius: 6px;
 
 	&[data-tone='success'] {
-		background: rgb(from var(--sf-ok) r g b / 12%);
-		box-shadow: inset 2px 0 0 var(--sf-ok);
+		background: rgb(from var(--sf-c-success) r g b / 12%);
+		box-shadow: inset 2px 0 0 var(--sf-c-success);
 	}
 	&[data-tone='warning'] {
-		background: rgb(from var(--sf-warn) r g b / 12%);
-		box-shadow: inset 2px 0 0 var(--sf-warn);
+		background: rgb(from var(--sf-c-warning) r g b / 12%);
+		box-shadow: inset 2px 0 0 var(--sf-c-warning);
 	}
 }
 
@@ -202,10 +207,10 @@
 	cursor: pointer;
 
 	&[data-role='sterna.wait-row.fulfilled'] {
-		--tc: var(--sf-ok);
+		--tc: var(--sf-c-success);
 	}
 	&:is([data-role='sterna.wait-row.attention'], [data-role='sterna.wait-row.overdue']) {
-		--tc: var(--sf-warn);
+		--tc: var(--sf-c-warning);
 	}
 	> [data-role='sterna.wait-mark'] {
 		flex: none;
