@@ -763,8 +763,13 @@ class Take:
         finally:
             self.filming = False
             shooter.join()
+        self.write_timeline()
+
+    def write_timeline(self, **extra):
+        """WORK/timeline.json for film/compose.py; `extra` adds keys after the transition."""
         write_json(self.work / "timeline.json", {
             "transitionMs": TRANSITION_MS,
+            **extra,
             "devices": [{"surface": "desktop", "kind": "display", "size": list(self.size)}],
             "frames": {"desktop": self.frames},
             "events": self.events,

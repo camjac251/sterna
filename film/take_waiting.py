@@ -723,34 +723,14 @@ class WaitingTake(base.Take):
         finally:
             self.filming = False
             shooter.join()
-        base.write_json(self.work / "timeline.json", {
-            "transitionMs": base.TRANSITION_MS,
-            "layout": "explainer",
-            "dots": 5,
-            "devices": [{"surface": "desktop", "kind": "display", "size": list(self.size)}],
-            "frames": {"desktop": self.frames},
-            "events": self.events,
-        })
-        seconds = (self.now() - self.events[0]["t"]) / 1000
-        print(f"{len(self.frames)} frames over {seconds:.1f} s -> {self.work / 'timeline.json'}")
+        self.write_timeline(layout="explainer", dots=5)
 
-    def run(self):
-        self.prepare()
-        self.alive = True
-        try:
-            self.start()
-            self.build_workspace()
-            threading.Thread(target=self.keep_fresh, daemon=True).start()
-            self.film()
-        finally:
-            self.alive = False
-            self.filming = False
-            try:
-                self.ctl("quit")
-            except Exception:
-                pass
-            self.stop()
-            self.server.shutdown()
+    def set_aside(self):
+        """The film sets its sessions aside on camera."""
+
+    def stop(self):
+        super().stop()
+        self.server.shutdown()
 
 
 if __name__ == "__main__":
