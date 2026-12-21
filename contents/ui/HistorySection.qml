@@ -18,7 +18,7 @@ ColumnLayout {
     readonly property var records: root.agentHistory
     // Render models ignore the filter: typing toggles row visibility
     // instead of rebuilding every delegate on each keystroke. `rebooted`,
-    // `exited` and `filtered` hold the matching rows for selection, counts
+    // `exited` and `flatRecords` hold the matching rows for selection, counts
     // and bulk actions.
     readonly property var rebootedAll: {
         // Desktop number first, then "all", then unknown; newest first
@@ -47,7 +47,6 @@ ColumnLayout {
     }
     readonly property var rebooted: _matching(rebootedAll)
     readonly property var exited: _matching(exitedAll)
-    readonly property var filtered: rebooted.concat(exited)
 
     function _newestFirst(a, b) {
         var aTime = Number(a.lastSeenAt) || 0
@@ -118,8 +117,8 @@ ColumnLayout {
     PC3.Label {
         visible: history.agentsView.filterText.length > 0
         text: "filter: " + history.agentsView.filterText + " · "
-            + history.filtered.length
-            + (history.filtered.length === 1 ? " match" : " matches")
+            + history.flatRecords.length
+            + (history.flatRecords.length === 1 ? " match" : " matches")
             + " · Esc clears"
         textFormat: Text.PlainText
         font.pixelSize: Kirigami.Theme.smallFont.pixelSize
@@ -128,7 +127,7 @@ ColumnLayout {
     }
 
     PC3.Label {
-        visible: history.records.length > 0 && history.filtered.length === 0
+        visible: history.records.length > 0 && history.flatRecords.length === 0
         text: "No history records match this filter."
         font.pixelSize: Kirigami.Theme.smallFont.pixelSize
         opacity: 0.65
@@ -416,7 +415,7 @@ ColumnLayout {
                 opacity: 0.6
             }
 
-            SnippetPanel {
+            AgentsSection.SnippetPanel {
                 snippets: history.agentsView.filterSnippets(closedRow.modelData,
                     history.agentsView.shownFields([
                         [history.agentsView.labelField(closedRow.modelData), closedTitle],
@@ -558,47 +557,4 @@ ColumnLayout {
             }
         }
     }
-
-    // The conversation lines that matched the active filter, query
-    // highlighted, as on Agents rows.
-    component SnippetPanel: Rectangle {
-        id: snippetPanel
-        required property var snippets
-        visible: snippets.length > 0
-        Layout.fillWidth: true
-        Layout.leftMargin: 18
-        Layout.topMargin: 2
-        implicitHeight: snippetCol.implicitHeight + 8
-        radius: 4
-        color: Kirigami.Theme.backgroundColor
-        border.width: 1
-        border.color: Qt.rgba(Kirigami.Theme.textColor.r,
-            Kirigami.Theme.textColor.g,
-            Kirigami.Theme.textColor.b, 0.14)
-
-        ColumnLayout {
-            id: snippetCol
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: 4
-            spacing: 1
-
-            Repeater {
-                model: snippetPanel.snippets
-                delegate: PC3.Label {
-                    required property string modelData
-                    Layout.fillWidth: true
-                    text: modelData
-                    textFormat: Text.StyledText
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                    font.pixelSize: Kirigami.Theme.smallFont.pixelSize
-                    opacity: 0.85
-                }
-            }
-        }
-    }
-
 }

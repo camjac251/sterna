@@ -680,48 +680,9 @@ ColumnLayout {
                     opacity: 0.6
                 }
 
-                // Filter-hit snippet panel: the conversation lines that
-                // matched the active filter, query highlighted.
-                Rectangle {
-                    visible: agents.filterText.length > 0
-                        && rowItem.filterSnippets.length > 0
-                    Layout.fillWidth: true
-                    Layout.leftMargin: 18
-                    Layout.topMargin: 2
-                    implicitHeight: snipCol.implicitHeight + 8
-                    radius: 4
-                    color: Kirigami.Theme.backgroundColor
-                    border.color: Qt.rgba(
-                        Kirigami.Theme.textColor.r,
-                        Kirigami.Theme.textColor.g,
-                        Kirigami.Theme.textColor.b,
-                        0.14
-                    )
-                    border.width: 1
-
-                    ColumnLayout {
-                        id: snipCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: 4
-                        spacing: 1
-
-                        Repeater {
-                            model: rowItem.filterSnippets
-                            delegate: PC3.Label {
-                                required property string modelData
-                                Layout.fillWidth: true
-                                text: modelData
-                                textFormat: Text.StyledText
-                                wrapMode: Text.WordWrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                                font.pixelSize: Kirigami.Theme.smallFont.pixelSize
-                                opacity: 0.85
-                            }
-                        }
-                    }
+                SnippetPanel {
+                    snippets: rowItem.filterSnippets
+                    visible: agents.filterText.length > 0 && snippets.length > 0
                 }
 
                 // Inline peek panel: the last few turns of the session,
@@ -950,6 +911,48 @@ ColumnLayout {
                 && (record.cwd || "").length > 0
             PC3.ToolTip.text: cwdHoverText
             PC3.ToolTip.delay: 600
+        }
+    }
+
+    // Filter-hit snippet panel: the conversation lines that matched the
+    // active filter, query highlighted. History rows use it too.
+    component SnippetPanel: Rectangle {
+        id: snippetPanel
+        required property var snippets
+        visible: snippets.length > 0
+        Layout.fillWidth: true
+        Layout.leftMargin: 18
+        Layout.topMargin: 2
+        implicitHeight: snippetCol.implicitHeight + 8
+        radius: 4
+        color: Kirigami.Theme.backgroundColor
+        border.width: 1
+        border.color: Qt.rgba(Kirigami.Theme.textColor.r,
+            Kirigami.Theme.textColor.g,
+            Kirigami.Theme.textColor.b, 0.14)
+
+        ColumnLayout {
+            id: snippetCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 4
+            spacing: 1
+
+            Repeater {
+                model: snippetPanel.snippets
+                delegate: PC3.Label {
+                    required property string modelData
+                    Layout.fillWidth: true
+                    text: modelData
+                    textFormat: Text.StyledText
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                    opacity: 0.85
+                }
+            }
         }
     }
 }

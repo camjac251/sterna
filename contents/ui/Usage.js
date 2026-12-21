@@ -25,12 +25,18 @@ function windowSpanMs(win) {
     return (win.windowMinutes || 0) * 60000
 }
 
-function pacePercent(win, now) {
+// Elapsed share of the window (0–100), or -1 when the reset is missing,
+// past or outside the declared window.
+function rawPacePercent(win, now) {
     if (!win || !win.resetsAt || !win.windowMinutes) return -1
     var windowMs = windowSpanMs(win)
     var remainingMs = new Date(win.resetsAt).getTime() - now
     if (isNaN(remainingMs) || remainingMs <= 0 || remainingMs > windowMs) return -1
-    var pacePct = (1 - remainingMs / windowMs) * 100
+    return (1 - remainingMs / windowMs) * 100
+}
+
+function pacePercent(win, now) {
+    var pacePct = rawPacePercent(win, now)
     return pacePct < 3 ? -1 : pacePct
 }
 

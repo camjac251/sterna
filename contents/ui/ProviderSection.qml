@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.components as PC3
 import org.kde.kirigami as Kirigami
+import "Usage.js" as Usage
 
 ColumnLayout {
     id: section
@@ -301,15 +302,10 @@ ColumnLayout {
                     // reset that is past or outside the declared window is treated as
                     // broken data — no tick rather than a confident fake position.
                     readonly property real paceWindowMs: rec.windowMinutes ? root.windowSpanMs(rec) : 0
-                    readonly property real paceRemainingMs: rec.resetsAt
-                        ? new Date(rec.resetsAt).getTime() - root.nowMs : NaN
-                    readonly property bool paceValid: !section.stale && (isComposite ? pool.pacePct >= 0
-                        : !isNaN(paceRemainingMs)
-                          && paceWindowMs > 0 && paceRemainingMs > 0
-                          && paceRemainingMs <= paceWindowMs)
-                    readonly property real pacePct: !paceValid ? -1
-                        : isComposite ? pool.pacePct
-                        : (1 - paceRemainingMs / paceWindowMs) * 100
+                    readonly property real rawPacePct: isComposite ? pool.pacePct
+                        : Usage.rawPacePercent(rec, root.nowMs)
+                    readonly property bool paceValid: !section.stale && rawPacePct >= 0
+                    readonly property real pacePct: paceValid ? rawPacePct : -1
                     readonly property real paceElapsedMs: paceValid
                         ? paceWindowMs * pacePct / 100 : 0
                     // Status and projection need a settled window: in the first
