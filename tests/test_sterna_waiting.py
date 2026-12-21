@@ -104,9 +104,7 @@ def poll_result(memo: dict, **overrides) -> dict:
 
 class Case(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omp = self.root / "omp"
         self.omp.mkdir()
         self.env = {
@@ -118,35 +116,23 @@ class Case(unittest.TestCase):
             "PI_CODING_AGENT_DIR": "",
         }
         (self.root / "home").mkdir()
-        patch = mock.patch.dict(os.environ, self.env)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.enterContext(mock.patch.dict(os.environ, self.env))
         self.state_dir = self.root / "state" / "sterna"
         self.state_dir.mkdir(parents=True)
         self.clock = T0
-        clock = mock.patch.object(waiting, "_now", lambda: self.clock)
-        clock.start()
-        self.addCleanup(clock.stop)
+        self.enterContext(mock.patch.object(waiting, "_now", lambda: self.clock))
         # agents.json's bootId stands for the system's, unless a test sets one.
         self.system_boot = ""
-        boot = mock.patch.object(waiting, "_system_boot_id", lambda: self.system_boot)
-        boot.start()
-        self.addCleanup(boot.stop)
+        self.enterContext(mock.patch.object(waiting, "_system_boot_id", lambda: self.system_boot))
         # When this boot began, as a wall-clock timestamp; unknown unless a test sets it.
         self.booted = None
-        booted = mock.patch.object(waiting, "_booted_at", lambda: self.booted)
-        booted.start()
-        self.addCleanup(booted.stop)
+        self.enterContext(mock.patch.object(waiting, "_booted_at", lambda: self.booted))
         # The Tern daemon a command runs under; tests run outside Tern unless set.
         self.creator = None
-        creator = mock.patch.object(waiting, "_ancestor_daemon", lambda: self.creator)
-        creator.start()
-        self.addCleanup(creator.stop)
+        self.enterContext(mock.patch.object(waiting, "_ancestor_daemon", lambda: self.creator))
         # A repeat's random offset in ±jitter_s (`_jitter_offset`); a test sets one to draw it.
         self.jitter_draw = lambda jitter_s: 0
-        draw = mock.patch.object(waiting, "_jitter_offset", lambda jitter_s: self.jitter_draw(jitter_s))
-        draw.start()
-        self.addCleanup(draw.stop)
+        self.enterContext(mock.patch.object(waiting, "_jitter_offset", lambda jitter_s: self.jitter_draw(jitter_s)))
 
     def agents(
         self, *live: str, closed: list[dict] | None = None, boot: str = "", swept_at: datetime | None = None,
@@ -256,9 +242,7 @@ class Case(unittest.TestCase):
         return [line["text"] for line in self.state()["sessions"][SID]["history"]]
 
     def github(self, **overrides):
-        patch = mock.patch.dict(sys.modules, {"waiting_github": fake_github(**overrides)})
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.enterContext(mock.patch.dict(sys.modules, {"waiting_github": fake_github(**overrides)}))
 
 
 class CliShapeTests(Case):
@@ -3248,10 +3232,7 @@ class SessionPrCase(Case):
         super().setUp()
         self.asked: list[int] = []
         self.status = {"title": "A PR", "state": "open", "review": "approved", "checks": "passing"}
-        github = fake_github(pr_status=self.pr_status)
-        patch = mock.patch.dict(sys.modules, {"waiting_github": github})
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.enterContext(mock.patch.dict(sys.modules, {"waiting_github": fake_github(pr_status=self.pr_status)}))
 
     def pr_status(self, repo: str, number: int, run=None) -> dict:
         self.asked.append(number)
@@ -3811,9 +3792,7 @@ class RecapTests(SessionPrCase):
         super().setUp()
         self.calls: list[dict] = []
         self.reply = subprocess.CompletedProcess([], 0, stdout="Fresh  recap.\nNext: ship it.\n", stderr="")
-        which = mock.patch.object(shutil, "which", return_value="/bin/omp")
-        which.start()
-        self.addCleanup(which.stop)
+        self.enterContext(mock.patch.object(shutil, "which", return_value="/bin/omp"))
 
     def run_omp(self, argv, **options):
         self.calls.append({"argv": argv, **options})
@@ -3888,8 +3867,7 @@ class LabelTests(SessionPrCase):
             mock.patch.object(waiting, "_jev", side_effect=self.jev),
             mock.patch.object(waiting, "_dirty", side_effect=lambda cwd: self.dirty),
         ):
-            patch.start()
-            self.addCleanup(patch.stop)
+            self.enterContext(patch)
 
     def jev(self, state: dict, key: str) -> dict:
         self.states.append(state)
@@ -4793,9 +4771,7 @@ class PinTests(Case):
     def hold_lock(self) -> socket.socket:
         holder = waiting._try_omp_lock(f"{self.pins_path}.lock")
         self.addCleanup(holder.close)
-        fast = mock.patch.object(waiting, "PIN_LOCK_DELAY_S", 0)
-        fast.start()
-        self.addCleanup(fast.stop)
+        self.enterContext(mock.patch.object(waiting, "PIN_LOCK_DELAY_S", 0))
         return holder
 
     def test_later_appends_the_pin_once(self) -> None:
@@ -6851,9 +6827,7 @@ class RetryTests(Case):
 
 class AncestorDaemonTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.proc = Path(temporary.name)
+        self.proc = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def process(self, pid: int, parent: int, name: str, *argv: str) -> None:
         folder = self.proc / str(pid)

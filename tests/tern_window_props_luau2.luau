@@ -2,13 +2,6 @@
 do (function()
 	local realOs = os
 	local wall, mono = 2000000000, 100000
-	local function rng(seed)
-		local state = seed
-		return function(lo, hi)
-			state = state * 48271 % 2147483647
-			return lo + state % (hi - lo + 1)
-		end
-	end
 	local function fresh()
 		fake.reset()
 		fake.frozenKv = true
@@ -22,15 +15,16 @@ do (function()
 	end
 	local function prop(name, fn)
 		check("luau2 window: " .. name, function()
-			for seed = 1, 40 do
+			local chrome = tern.chrome
+			fake.seeds(function(seed)
 				wall, mono = 2000000000 + seed * 10000, 100000 + seed * 100
 				os = setmetatable({ time = function() return wall end, clock = function() return mono end }, { __index = realOs })
-				local chrome = tern.chrome
-				local ok, err = pcall(function() fresh(); fn(rng(seed), seed) end)
+				fresh()
+				fn(fake.rng(seed), seed)
+			end, function()
 				tern.chrome = chrome
 				os = realOs
-				assert(ok, "seed=" .. seed .. ": " .. tostring(err))
-			end
+			end)
 		end)
 	end
 	local function context(panes, kind)

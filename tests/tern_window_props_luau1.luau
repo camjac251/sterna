@@ -20,13 +20,9 @@ do (function()
 	local function generated(name, body)
 		assert(provenance[name], "missing fix provenance: " .. name)
 		check("luau1: " .. name .. " [" .. provenance[name] .. "]", function()
-			for seed = 1, 40 do
-				local value = seed * 7919
-				local function draw(lo, hi)
-					value = (value * 48271) % 2147483647
-					return lo + value % (hi - lo + 1)
-				end
-				local oldOs, oldTimer, oldGet = os, tern.timer, tern.kv.get
+			local oldOs, oldTimer, oldGet = os, tern.timer, tern.kv.get
+			fake.seeds(function(seed)
+				local draw = fake.rng(seed * 7919)
 				local clock = { mono = 10000 + draw(1, 5000), wall = 1796000000 + draw(1, 5000) }
 				os = table.clone(oldOs)
 				os.clock = function() return clock.mono end
@@ -41,10 +37,10 @@ do (function()
 				table.clear(launchingSessions)
 				opened, lastWaitingRequest = nil, nil
 				table.clear(restoreWaiters)
-				local ok, err = pcall(body, draw, clock, timers, oldOs)
+				body(draw, clock, timers, oldOs)
+			end, function()
 				os, tern.timer, tern.kv.get = oldOs, oldTimer, oldGet
-				assert(ok, "seed=" .. seed .. ": " .. tostring(err))
-			end
+			end)
 		end)
 	end
 
@@ -400,9 +396,11 @@ do (function()
 		lead(cx)
 		lead(cx) -- the first poll acquires the lease, the next carries leader-only work
 		assert(parked == 1 and #cx.toasts == n, "local leader did not carry out the actions")
-		table.clear(acted)
-		runActions(cx, true)
-		assert(#cx.toasts == n, "new leader repeated the same notifications")
+		table.clear(acted) -- the lead moves to another window before the ack lands
+		local other = context(pane)
+		other.window_key = function() return "other" end
+		runActions(other, true)
+		assert(#other.toasts == 0 and #cx.toasts == n, "new leader repeated the same notifications")
 		fake.kv.waitingActions = {}
 		runActions(cx, true)
 		assert(fake.kv.waitingToasts == nil, "completed notification IDs never retired")

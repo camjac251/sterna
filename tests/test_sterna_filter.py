@@ -1,14 +1,13 @@
 """Run the type-to-filter matcher in the same Qt JS engine as Plasma."""
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 
+from qml import QML, run_qml
+
 
 ROOT = Path(__file__).resolve().parents[1]
-QML = shutil.which("qml6") or shutil.which("qml") or "/usr/lib/qt6/bin/qml"
 
 
 @unittest.skipUnless(Path(QML).is_file(), "Install the Qt 6 qml tool first")
@@ -17,7 +16,7 @@ class FilterTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="sterna-filter-") as directory:
             root = Path(directory)
             shutil.copy2(ROOT / "contents/ui/Filter.js", root / "Filter.js")
-            (root / "test.qml").write_text('''import QtQuick
+            run_qml(self, root, '''import QtQuick
 import "Filter.js" as Filter
 Item {
     function check(condition, message) {
@@ -44,14 +43,7 @@ Item {
         }
     }
 }
-''')
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
-                       QT_FORCE_STDERR_LOGGING="1", QT_LOGGING_TO_CONSOLE="1")
-            result = subprocess.run([QML, str(root / "test.qml")], env=env,
-                                    capture_output=True, text=True, timeout=15)
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
-            self.assertIn("PASS filter", output)
+''', "PASS filter")
 
     def test_every_word_must_match_somewhere_in_any_order(self):
         self.run_checks('''

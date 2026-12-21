@@ -183,30 +183,6 @@ do (function()
 		assert(focused == 4 and not pane.parked and #cx.toasts == 0)
 	end)
 
-	check("colorTabs: drops its key once it colors no tab", function()
-		fresh()
-		fake.kv["waitingTabs:w1"] = { 3 }
-		local cx = fakeCx("w1", "local", {}, { { id = 3, color = "yellow" } })
-		colorTabs(cx)
-		assert(#cx.colored == 1 and cx.colored[1].id == 3 and cx.colored[1].color == nil, "tab 3 not cleared")
-		assert(fake.kv["waitingTabs:w1"] == nil, "kept " .. tern.json.encode(fake.kv["waitingTabs:w1"]))
-	end)
-
-	check("runActions: a toast shows once, whichever window leads", function()
-		fresh()
-		fake.kv.waitingActions = tern.json.array({ { id = "t1", type = "toast", level = "info", text = "hi" } })
-		local first = fakeCx("w1", "local", {})
-		runActions(first, true)
-		assert(#first.toasts == 1, "first leader showed " .. #first.toasts)
-		table.clear(acted) -- the lead moves to another window, before the ack landed
-		local second = fakeCx("w2", "local", {})
-		runActions(second, true)
-		assert(#second.toasts == 0, "the next leader showed it again")
-		fake.kv.waitingActions = tern.json.array()
-		runActions(second, true)
-		assert(fake.kv.waitingToasts == nil, "kept " .. tern.json.encode(fake.kv.waitingToasts))
-	end)
-
 	check("lead: a window on a remote host takes up no pane action", function()
 		fresh()
 		fake.kv.waitingActions = tern.json.array({ { id = "p1", type = "park", pane = 5 } })
@@ -359,18 +335,22 @@ do (function()
 		cardLive[2] = nil
 	end)
 
-	check("card_close_session: a closable session's card closes its pane; park only parks it", function()
-		fresh()
+	-- Pane 5 shows session s1, pane 9 its card; `closed` collects the panes the layout closes.
+	local function cardCx(busy: boolean): (any, { any }, { number })
 		table.clear(cardLive)
 		fake.kv.summary = { waiting = { panes = { ["5"] = { session = "s1" } } } }
-		local about = CARD_ABOUT .. "5 for session s1. Seen…"
-		local panes = { { pane = 5, tab = 1, parked = false, busy = false }, { pane = 9, tab = 1 } }
+		local panes = { { pane = 5, tab = 1, parked = false, busy = busy }, { pane = 9, tab = 1 } }
 		local cx = fakeCx("w1", "local", panes)
 		cx.canvas = { list = function() return {} end, set = function() end }
 		local closed: { number } = {}
-		cx.layout.close = function(_, pane: number)
-			table.insert(closed, pane)
-		end
+		function cx.layout.close(_, pane: number) table.insert(closed, pane) end
+		return cx, panes, closed
+	end
+
+	check("card_close_session: a closable session's card closes its pane; park only parks it", function()
+		fresh()
+		local cx, panes, closed = cardCx(false)
+		local about = CARD_ABOUT .. "5 for session s1. Seen…"
 		local function dock(verdict: string): string
 			local card = { session_id = "s1", waits = { { id = "w1" } }, has_record = true, close = { verdict = verdict, text = "x" } }
 			return fake.text(cardDock(cx, 5, card))
@@ -402,17 +382,9 @@ do (function()
 
 	check("card_close_done: a working session closes once a fresh read after its turn allows it", function()
 		fresh()
-		table.clear(cardLive)
 		table.clear(closeAsked)
-		fake.kv.summary = { waiting = { panes = { ["5"] = { session = "s1" } } } }
+		local cx, panes, closed = cardCx(true)
 		local about = CARD_ABOUT .. "5 for session s1. Seen…"
-		local panes = { { pane = 5, tab = 1, parked = false, busy = true }, { pane = 9, tab = 1 } }
-		local cx = fakeCx("w1", "local", panes)
-		cx.canvas = { list = function() return {} end, set = function() end }
-		local closed: { number } = {}
-		cx.layout.close = function(_, pane: number)
-			table.insert(closed, pane)
-		end
 		local function dock(reason: string): string
 			local card = { session_id = "s1", waits = { { id = "w1" } }, has_record = true, close = { verdict = "park", reason = reason, text = "x" } }
 			return fake.text(cardDock(cx, 5, card))

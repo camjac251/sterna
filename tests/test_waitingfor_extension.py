@@ -144,52 +144,45 @@ console.log(JSON.stringify(["2026-11-07 10:30am standup", "snooze 2026-11-07 9.3
         answer = self.drive({"prompts": 2}, FAKE_PROMPTS=json.dumps(prompts), DROP="1")
         self.assertEqual((answer["sent"], sorted(answer["acks"])), (["hello"], ["delivered", "failed"]), answer)
 
-    def test_a_newer_release_is_announced_once_per_version(self) -> None:
+    def update_notices(self, manifest: str, text: str, calls: str) -> tuple[Path, list, list[str]]:
+        """What updateNotice() said over `calls`, JS that saves a check with
+        `check(latest, ageSeconds)` and pushes notices onto `said`, from a copy in a
+        package folder holding `manifest`; with that folder and the versions marked announced."""
         with extension_folder() as folder:
-            root = Path(folder)
-            extension = root / "package" / "omp-extension" / EXTENSION_PATH.name
+            package = Path(folder) / "package"
+            extension = package / "omp-extension" / EXTENSION_PATH.name
             extension.parent.mkdir(parents=True)
             shutil.copy(EXTENSION_PATH, extension)
-            (root / "package" / "tern").mkdir()
-            (root / "package" / "tern" / "plugin.toml").write_text('id = "x"\nversion = "1.0.0"\n', encoding="utf-8")
-            state = root / "state" / "sterna"
+            (package / manifest).parent.mkdir(exist_ok=True)
+            (package / manifest).write_text(text, encoding="utf-8")
+            state = Path(folder) / "state" / "sterna"
             state.mkdir(parents=True)
             answer = run_extension_driver(self, r"""
 import * as fs from "node:fs";
 const { updateNotice } = await import(process.env.EXTENSION);
 const check = (latest, age = 0) => fs.writeFileSync(process.env.CHECK, JSON.stringify({ latest, checkedAt: Date.now() / 1000 - age }));
 const said = [];
+""" + calls + """
+console.log(JSON.stringify(said));
+""", EXTENSION=str(extension), CHECK=str(state / "update_check.json"), XDG_STATE_HOME=str(state.parent))
+            return package, answer, sorted(path.name for path in state.glob("update_announced-*"))
+
+    def test_a_newer_release_is_announced_once_per_version(self) -> None:
+        package, answer, markers = self.update_notices("tern/plugin.toml", 'id = "x"\nversion = "1.0.0"\n', """
 check("1.0.0"); said.push(updateNotice() ?? null);
 check("1.1.0", 3 * 86400); said.push(updateNotice() ?? null);
 check("1.1.0"); said.push(updateNotice() ?? null, updateNotice() ?? null);
-check("1.2.0"); said.push(updateNotice() ?? null);
-console.log(JSON.stringify(said));
-""", EXTENSION=str(extension), CHECK=str(state / "update_check.json"), XDG_STATE_HOME=str(root / "state"))
-            markers = sorted(path.name for path in state.glob("update_announced-*"))
+check("1.2.0"); said.push(updateNotice() ?? null);""")
         self.assertEqual(answer[:2], [None, None], "up to date, then a check too old to trust")
-        self.assertEqual(answer[2], f"Sterna 1.1.0 is out: update from Tern's settings › About, or `git -C {root / 'package'} pull --ff-only`")
+        self.assertEqual(answer[2], f"Sterna 1.1.0 is out: update from Tern's settings › About, or `git -C {package} pull --ff-only`")
         self.assertIsNone(answer[3], "said once")
         self.assertTrue(answer[4].startswith("Sterna 1.2.0 is out"), answer)
         self.assertEqual(markers, ["update_announced-1.2.0"])
 
     def test_a_plasma_package_copy_points_to_the_widgets_about(self) -> None:
-        with extension_folder() as folder:
-            root = Path(folder)
-            extension = root / "package" / "omp-extension" / EXTENSION_PATH.name
-            extension.parent.mkdir(parents=True)
-            shutil.copy(EXTENSION_PATH, extension)
-            (root / "package" / "metadata.json").write_text('{"KPlugin": {"Version": "1.0.0"}}', encoding="utf-8")
-            state = root / "state" / "sterna"
-            state.mkdir(parents=True)
-            answer = run_extension_driver(self, r"""
-import * as fs from "node:fs";
-const { updateNotice } = await import(process.env.EXTENSION);
-const check = (latest) => fs.writeFileSync(process.env.CHECK, JSON.stringify({ latest, checkedAt: Date.now() / 1000 }));
-const said = [];
+        _, answer, _ = self.update_notices("metadata.json", '{"KPlugin": {"Version": "1.0.0"}}', """
 check("1.0.0"); said.push(updateNotice() ?? null);
-check("1.1.0"); said.push(updateNotice() ?? null);
-console.log(JSON.stringify(said));
-""", EXTENSION=str(extension), CHECK=str(state / "update_check.json"), XDG_STATE_HOME=str(root / "state"))
+check("1.1.0"); said.push(updateNotice() ?? null);""")
         self.assertEqual(answer, [None, "Sterna 1.1.0 is out: update the Plasma widget from its Settings › About"])
 
 

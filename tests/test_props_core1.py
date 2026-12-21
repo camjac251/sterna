@@ -402,17 +402,19 @@ class AgentProperties(unittest.TestCase):
 class FetchProperties(unittest.TestCase):
     @fixes("ba48b83", "7fb4309")
     @property_settings
-    @given(delta=st.integers(-600, 600), used=st.integers(0, 100))
-    def test_only_codex_weekly_reset_truncates_a_running_session(self, delta, used):
+    @given(delta=st.integers(-600, 600), used=st.integers(0, 100), weekly_used=st.integers(0, 100),
+           zone=st.sampled_from(["+00:00", "Z"]))
+    def test_only_codex_weekly_reset_truncates_a_running_session(self, delta, used, weekly_used, zone):
         end = NOW + dt.timedelta(minutes=300)
         weekly = end + dt.timedelta(minutes=delta)
-        primary = {"usedPercent": used, "windowMinutes": 300, "resetsAt": end.isoformat()}
-        secondary = {"usedPercent": used, "windowMinutes": 10080, "resetsAt": weekly.isoformat()}
+        primary = {"usedPercent": used, "windowMinutes": 300, "resetsAt": end.isoformat().replace("+00:00", zone)}
+        secondary = {"usedPercent": weekly_used, "windowMinutes": 10080,
+                     "resetsAt": weekly.isoformat().replace("+00:00", zone)}
         for provider in ("claude", "codex"):
             result = fetch._normalize_record(provider, {"usage": {"primary": primary, "secondary": secondary}})["primary"]
             if provider == "codex" and -300 < delta < 0:
-                self.assertEqual(dt.datetime.fromisoformat(result["resetsAt"]), weekly)
-                self.assertEqual(dt.datetime.fromisoformat(result["startsAt"].replace("Z", "+00:00")), NOW)
+                self.assertEqual(result["resetsAt"], secondary["resetsAt"])
+                self.assertEqual(result["startsAt"], NOW.isoformat().replace("+00:00", "Z"))
             else:
                 self.assertEqual(result, primary)
         self.assertNotIn("startsAt", primary)
@@ -686,7 +688,7 @@ class BoundaryProperties(unittest.TestCase):
 
     @fixes("6a7019b")
     @property_settings
-    @given(offset=st.integers(-1000, 1000), count=st.integers(1, 10))
+    @given(offset=st.integers(-3600, 3600), count=st.integers(1, 10))
     def test_expired_cached_saved_resets_are_not_advertised(self, offset, count):
         with isolated():
             now = dt.datetime.now(dt.timezone.utc)

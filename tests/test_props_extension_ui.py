@@ -8,9 +8,9 @@ import tempfile
 import unittest
 
 from props import fixes
+from qml import QML, run_qml
 
 ROOT = Path(__file__).resolve().parents[1]
-QML = shutil.which("qml6") or shutil.which("qml") or "/usr/lib/qt6/bin/qml"
 PLUGIN = ROOT / "build/package/contents/ui/process/libsternaprocess.so"
 
 
@@ -436,7 +436,7 @@ class ExtensionUiProperties(unittest.TestCase):
             (module / "Plasmoid.qml").write_text(
                 "pragma Singleton\nimport QtQuick\nQtObject { property QtObject configuration: QtObject {"
                 "property bool enableUsage: true; signal valueChanged(string key, var value) } }\n")
-            (root / "test.qml").write_text(r'''import QtQuick
+            run_qml(self, root, r'''import QtQuick
 Item {
     id: fixture
     property var agents: null
@@ -511,15 +511,9 @@ Item {
     }
     Timer { interval: 5000; running: true; onTriggered: { console.error("FAIL settings timeout"); Qt.exit(1) } }
 }
-''')
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QML_IMPORT_PATH=str(root / "imports"),
-                       QT_FORCE_STDERR_LOGGING="1", QT_LOGGING_TO_CONSOLE="1",
-                       QML_XHR_ALLOW_FILE_READ="1", XDG_STATE_HOME=str(root / "state"),
-                       HOME=str(root), XDG_CONFIG_HOME=str(root / "config"))
-            result = subprocess.run([QML, str(root / "test.qml")], env=env,
-                                    capture_output=True, text=True, timeout=8)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("PASS generated settings round trips", result.stdout + result.stderr)
+''', "PASS generated settings round trips", 8, dict(
+                os.environ, QML_IMPORT_PATH=str(root / "imports"), QML_XHR_ALLOW_FILE_READ="1",
+                XDG_STATE_HOME=str(root / "state"), HOME=str(root), XDG_CONFIG_HOME=str(root / "config")))
 
 
 if __name__ == "__main__":

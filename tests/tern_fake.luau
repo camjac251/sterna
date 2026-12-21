@@ -240,9 +240,31 @@ do
 			print((if ok then "ok " else "FAIL ") .. c.name .. (if ok then "" else " :: " .. tostring(err)))
 		end
 	end
+	-- The generated checks' draw(lo, hi): an integer from lo to hi, the same
+	-- sequence from the same `state`.
+	function fake.rng(state: number): (number, number) -> number
+		return function(lo: number, hi: number): number
+			state = state * 48271 % 2147483647
+			return lo + state % (hi - lo + 1)
+		end
+	end
+	-- Runs `try(seed)` for seeds 1 to 40, each followed by `restore()`, failed
+	-- or not; the first failure fails the check, naming its seed.
+	function fake.seeds(try: (number) -> (), restore: () -> ())
+		for seed = 1, 40 do
+			local ok, err = pcall(try, seed)
+			restore()
+			assert(ok, "seed=" .. seed .. ": " .. tostring(err))
+		end
+	end
 end
 
+-- What the halves `require`: tern/common.luau, which tests/test_tern_luau.py
+-- splices in as fake.common, and a fake tern/mounts.luau.
 local function require(name)
+	if name == "./common" then
+		return fake.common
+	end
 	assert(name == "./mounts")
 	return {
 		active = function() return true end,

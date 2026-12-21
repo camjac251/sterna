@@ -28,10 +28,8 @@ class Scratch(unittest.TestCase):
     of the user's Tern, omp or Plasma folders: every part a test finds is one it made."""
 
     def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
         # Resolved: on Windows the temp folder can be an 8.3 short name, which the checks resolve.
-        self.root = Path(scratch.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         (self.root / "gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.invalid\n")
         self.answer = self.root / "latest.json"
         self.answer.write_text(json.dumps(RELEASE))
@@ -48,8 +46,7 @@ class Scratch(unittest.TestCase):
         for patch in (mock.patch.dict(os.environ, env),
                       mock.patch.object(update, "SYSTEM_PLASMOIDS", self.root / "usr" / "plasmoids"),
                       mock.patch.object(update.companions, "DATA_DIR", self.root / "data")):
-            patch.start()
-            self.addCleanup(patch.stop)
+            self.enterContext(patch)
         for name in ("PI_CONFIG_DIR", "OMP_AGENT_DIR"):
             os.environ.pop(name, None)
         self.state = self.root / "state" / "sterna"
@@ -109,9 +106,7 @@ class VersionTests(Scratch):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         url = f"http://127.0.0.1:{server.server_address[1]}/latest"
-        no_proxy = mock.patch.dict(os.environ, {"no_proxy": "*", "NO_PROXY": "*"})
-        no_proxy.start()
-        self.addCleanup(no_proxy.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"no_proxy": "*", "NO_PROXY": "*"}))
         self.assertEqual(update.fetch_latest(url)["latest"], "1.1.0")
         self.assertEqual(seen["User-Agent"], "sterna")
         self.assertEqual(seen["Accept"], "application/vnd.github+json")
@@ -492,8 +487,7 @@ class RelinkTests(Scratch):
             fake.chmod(0o755)
         for patch in (mock.patch.dict(os.environ, {"FAKE_TERN_PLUGINS": str(self.plugins)}),
                       mock.patch("sterna_agents.tern_bin", return_value=str(fake))):
-            patch.start()
-            self.addCleanup(patch.stop)
+            self.enterContext(patch)
 
     def calls(self) -> list[str]:
         log = self.root / "config" / "calls.jsonl"

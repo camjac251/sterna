@@ -10,9 +10,10 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
+from qml import QML, run_qml
+
 
 ROOT = Path(__file__).resolve().parents[1]
-QML = shutil.which("qml6") or shutil.which("qml") or "/usr/lib/qt6/bin/qml"
 PLUGIN = ROOT / "build/package/contents/ui/process"
 SCENARIO_SECONDS = 6
 
@@ -228,7 +229,7 @@ state = pathlib.Path(os.environ["XDG_STATE_HOME"]) / "sterna"
                 "    print('synthetic service failure', file=sys.stderr)\n"
                 "    sys.exit(1)\n")
             (root / "bin/notify-send").chmod(0o755)
-            put("test.qml", '''import QtQuick
+            source = ('''import QtQuick
 import org.kde.plasma.plasmoid
 import "ui/process" as Process
 ''' + ("import QtTest\n" if views == "popup" else "") + '''Item {
@@ -277,6 +278,15 @@ import "ui/process" as Process
     function find(item, name) {
         return findAll(item, function(i) { return i.objectName === name })
     }
+    // Like findAll, but a hidden item hides itself and everything under it.
+    function shown(item, test, out) {
+        out = out || []
+        if (!item.visible) return out
+        if (test(item)) out.push(item)
+        var kids = item.children || []
+        for (var i = 0; i < kids.length; i++) shown(kids[i], test, out)
+        return out
+    }
     Loader {
         id: applet
         source: "ui/Main.qml"
@@ -308,9 +318,7 @@ import "ui/process" as Process
     }
 ''' if views == "popup" else "") + '''}
 ''')
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
-                       QT_FORCE_STDERR_LOGGING="1", QT_LOGGING_TO_CONSOLE="1",
-                       QML_IMPORT_PATH=str(root / "imports"),
+            env = dict(os.environ, QML_IMPORT_PATH=str(root / "imports"),
                        QML_XHR_ALLOW_FILE_READ="1", XDG_STATE_HOME=str(root / "state"),
                        HOME=str(root), XDG_CONFIG_HOME=str(root / "config"),
                        XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
@@ -361,11 +369,7 @@ if "--cache-only" not in sys.argv and not first.exists():
     time.sleep(0.5)
 runpy.run_path(str(root / "real_sterna_fetch.py"), run_name="__main__")
 ''')
-            result = subprocess.run([QML, str(root / "test.qml")], env=env,
-                                    capture_output=True, text=True, timeout=SCENARIO_SECONDS + 9)
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
-            self.assertIn("PASS actual main", output)
+            run_qml(self, root, source, "PASS actual main", SCENARIO_SECONDS + 9, env)
             call_path = root / "scripts/calls"
             calls = [json.loads(line) for line in call_path.read_text().splitlines()] if call_path.exists() else []
             argv_path = root / "scripts/argv"
@@ -1276,14 +1280,6 @@ runpy.run_path(str(root / "real_sterna_fetch.py"), run_name="__main__")
                                  {"id": "codex", "ok": True, "stale": True, "accountEmail": "b@example.com",
                                   "cachedAt": "2026-11-13T08:00:00Z", "primary": {"usedPercent": 30}}]}
         calls, notifications = self.applet('''
-                function shown(item, test, out) {
-                    out = out || []
-                    if (!item.visible) return out
-                    if (test(item)) out.push(item)
-                    var kids = item.children || []
-                    for (var i = 0; i < kids.length; i++) shown(kids[i], test, out)
-                    return out
-                }
                 function tab(label) {
                     return shown(fixture.popup, function(i) {
                         return i.iconName !== undefined && typeof i.text === "string"
@@ -1547,14 +1543,6 @@ runpy.run_path(str(root / "real_sterna_fetch.py"), run_name="__main__")
             # Not detected: its record must not show.
             record("zai", 30)]}
         calls, notifications = self.applet('''
-                function shown(item, test, out) {
-                    out = out || []
-                    if (!item.visible) return out
-                    if (test(item)) out.push(item)
-                    var kids = item.children || []
-                    for (var i = 0; i < kids.length; i++) shown(kids[i], test, out)
-                    return out
-                }
                 if (fixture.stage === 0) {
                     if (fixture.freshFetches < 1 || app.loading) return
                     fixture.popup = app.fullRepresentation.createObject(fixture, { width: 500, height: 600 })

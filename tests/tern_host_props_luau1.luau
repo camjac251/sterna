@@ -21,13 +21,9 @@ do (function()
 
 	local function generated(name, body)
 		regression(name, function()
-			for seed = 1, 40 do
-				local value = seed * 7919
-				local function draw(lo, hi)
-					value = (value * 48271) % 2147483647
-					return lo + value % (hi - lo + 1)
-				end
-				local oldOs, oldTimer = os, tern.timer
+			local oldOs, oldTimer = os, tern.timer
+			fake.seeds(function(seed)
+				local draw = fake.rng(seed * 7919)
 				local clock = { mono = 10000 + draw(1, 5000), wall = 1796000040 + 60 * draw(1, 1000) }
 				os = table.clone(oldOs)
 				os.clock = function() return clock.mono end
@@ -48,10 +44,10 @@ do (function()
 				prefs.noteDetected({ detected = { { id = "claude", name = "Claude" }, { id = "codex", name = "Codex" } } }, store.helperSeq)
 				store.fetching, store.fetchQueued = false, nil
 				table.clear(blocks)
-				local ok, err = pcall(body, draw, clock, oldOs)
+				body(draw, clock, oldOs)
+			end, function()
 				os, tern.timer = oldOs, oldTimer
-				assert(ok, "seed=" .. seed .. ": " .. tostring(err))
-			end
+			end)
 		end)
 	end
 
@@ -184,6 +180,7 @@ do (function()
 			assert(#events == i)
 			local argv = events[i].argv
 			assert(argv[table.find(argv, "--status") + 1] == tostring(status), "retry changed exit status")
+			assert(fake.has(argv, "ours"), "retry lost the daemon scope")
 			reconcilePanes()
 			assert(#matching("sterna_waiting.py", "job_finished") == i, "duplicated in-flight event")
 			answer(events[i], { status = draw(1, 20) })
@@ -199,6 +196,8 @@ do (function()
 		scanAgents()
 		assert(not fake.has(fake.runsOf("sterna_agents.py")[1].argv, "--history-limit"), "sweep discarded history the dashboard has not requested yet")
 		answer(fake.runsOf("sterna_agents.py")[1], { status = draw(1, 20) })
+		scanAgents()
+		assert(#fake.runsOf("sterna_agents.py") == 1, "failed sweep spawned again right away")
 		clock.mono += draw(1, 59)
 		scanAgents()
 		assert(#fake.runsOf("sterna_agents.py") == 1, "failed sweep spawned again before a minute")

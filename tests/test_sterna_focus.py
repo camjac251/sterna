@@ -392,13 +392,9 @@ class SessionOperationOwnershipTests(unittest.TestCase):
     """)
 
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         # main() --tern turns KWin off for the rest of the process.
-        kwin = mock.patch.object(focus, "USE_KWIN", focus.USE_KWIN)
-        kwin.start()
-        self.addCleanup(kwin.stop)
+        self.enterContext(mock.patch.object(focus, "USE_KWIN", focus.USE_KWIN))
         self.env = {
             "HOME": str(self.root / "home"),
             "XDG_STATE_HOME": str(self.root / "state"),
@@ -1263,12 +1259,8 @@ class MacFocusTests(unittest.TestCase):
 
 class StartupLockTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        patch = mock.patch.object(focus, "AGGREGATE_PATH", self.root / "agents.json")
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(focus, "AGGREGATE_PATH", self.root / "agents.json"))
 
     def lock_file(self, name: str, age_s: float, suffix: str = "lock") -> Path:
         path = self.root / f"agents.json.{name}.startup.{suffix}"

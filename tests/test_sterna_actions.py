@@ -2,13 +2,13 @@
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 
+from qml import QML, run_qml
+
 
 ROOT = Path(__file__).resolve().parents[1]
-QML = shutil.which("qml6") or shutil.which("qml") or "/usr/lib/qt6/bin/qml"
 PLUGIN = ROOT / "build/package/contents/ui/process"
 KCMUTILS = Path("/usr/lib/qt6/qml/org/kde/kcmutils/qmldir")
 
@@ -32,7 +32,8 @@ class IntegrationActionsTest(unittest.TestCase):
                 "time.sleep(0.2)\n"
                 "print(len(p.read_text().splitlines()))\n"
             )
-            (root / "test.qml").write_text('''import QtQuick
+            # configAgents.qml reads agents.json from the state dir: keep it scratch.
+            run_qml(self, root, '''import QtQuick
 Item {
     id: root
     property int stage: 0
@@ -63,16 +64,7 @@ Item {
         }
     }
 }
-''')
-            # configAgents.qml reads agents.json from the state dir: keep it scratch.
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
-                       QT_FORCE_STDERR_LOGGING="1", QT_LOGGING_TO_CONSOLE="1",
-                       XDG_STATE_HOME=str(root / "state"))
-            result = subprocess.run([QML, str(root / "test.qml")], env=env,
-                                    capture_output=True, text=True, timeout=15)
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
-            self.assertIn("PASS integration bursts serialize", output)
+''', "PASS integration bursts serialize", env=dict(os.environ, XDG_STATE_HOME=str(root / "state")))
             self.assertEqual((root / "scripts/calls").read_text().splitlines(),
                              ["call", "call"])
 
@@ -96,7 +88,7 @@ class AboutCompanionsTest(unittest.TestCase):
                 "{'id': 'omp-compact', 'name': 'omp-compact', 'url': 'https://example.com/c', 'benefit': 'c',"
                 " 'installed': False, 'status': 'Not found'}]}))\n"
             )
-            (root / "test.qml").write_text('''import QtQuick
+            run_qml(self, root, '''import QtQuick
 Item {
     Loader { id: page; source: "ui/configAbout.qml" }
     Timer {
@@ -110,14 +102,7 @@ Item {
     }
     Timer { interval: 10000; running: true; onTriggered: { console.error("FAIL no companions"); Qt.exit(1) } }
 }
-''')
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
-                       QT_FORCE_STDERR_LOGGING="1", QT_LOGGING_TO_CONSOLE="1")
-            result = subprocess.run([QML, str(root / "test.qml")], env=env,
-                                    capture_output=True, text=True, timeout=15)
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
-            self.assertIn("SHOWN tern-awui: Installed; omp-compact: Not found", output)
+''', "SHOWN tern-awui: Installed; omp-compact: Not found")
 
 
 if __name__ == "__main__":

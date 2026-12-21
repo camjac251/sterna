@@ -41,9 +41,7 @@ PROCESS_DEADLINE_S = 5
 
 class WaitingRuntimeTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.home = self.root / "home"
         self.helper = self.root / "helper project"
         self.project = self.root / "pane project"
@@ -68,9 +66,7 @@ class WaitingRuntimeTests(unittest.TestCase):
             self.env.update(USERPROFILE=str(self.home), SYSTEMROOT=os.environ["SYSTEMROOT"],
                             COMSPEC=os.environ["COMSPEC"])
         # In-process calls, and what they start, see only the spawned CLI's environment.
-        environment = mock.patch.dict(os.environ, self.env, clear=True)
-        environment.start()
-        self.addCleanup(environment.stop)
+        self.enterContext(mock.patch.dict(os.environ, self.env, clear=True))
         # Tick after all creation timestamps, independent of second boundaries.
         self.now = datetime.now().astimezone().replace(microsecond=0) + timedelta(minutes=1)
         self.processes: list[subprocess.Popen] = []
@@ -321,6 +317,16 @@ class WaitingRuntimeTests(unittest.TestCase):
             "--predicate", 'json_eq:status="ready"', "--interval", "1s", "--no-toast", cwd=cwd,
         )["wait"]["id"]
 
+    def assert_pane_wait_runs_in_project(self, wait: str, ready: str = "ready") -> None:
+        """The pane wait's check ran in the project, never the helper's folder, and
+        fires once the project's ./status reads `ready`."""
+        self.assert_same_folder((self.project / "checked").read_text(), self.project)
+        self.assertFalse((self.helper / "checked").exists())
+        (self.project / "status").write_text(ready)
+        self.tick(seconds=1)
+        self.assertEqual(self.saved_wait(wait, pane=72)["state"], "fired")
+        self.assertFalse((self.helper / "checked").exists())
+
     def assert_failed_without_running(self, wait: str, first: dict, *, pane: int | None = None) -> dict:
         """The first tick counted the command as failed: run nowhere, fired
         nothing, and a check that never worked needs the user at once."""
@@ -342,13 +348,8 @@ class WaitingRuntimeTests(unittest.TestCase):
         first = self.tick()
         self.assertEqual(first["view"]["panes"][0]["waits"][0]["state"], "waiting")
         self.assertEqual(self.saved_wait(wait, pane=72)["condition"]["cwd"], str(self.project))
-        self.assert_same_folder((self.project / "checked").read_text(), self.project)
-        self.assertFalse((self.helper / "checked").exists())
         self.assertEqual(first["actions"], [])
-        (self.project / "status").write_text("ready")
-        self.tick(seconds=1)
-        self.assertEqual(self.saved_wait(wait, pane=72)["state"], "fired")
-        self.assertFalse((self.helper / "checked").exists())
+        self.assert_pane_wait_runs_in_project(wait)
 
     def test_explicit_cwd_applies_to_release_commands(self) -> None:
         self.project_statuses()
@@ -366,12 +367,7 @@ class WaitingRuntimeTests(unittest.TestCase):
         )["wait"]["id"]
         self.tick()
         self.assertEqual(self.saved_wait(wait, pane=72)["state"], "waiting")
-        self.assert_same_folder((self.project / "checked").read_text(), self.project)
-        self.assertFalse((self.helper / "checked").exists())
-        (self.project / "status").write_text("v2")
-        self.tick(seconds=1)
-        self.assertEqual(self.saved_wait(wait, pane=72)["state"], "fired")
-        self.assertFalse((self.helper / "checked").exists())
+        self.assert_pane_wait_runs_in_project(wait, "v2")
 
     def test_explicit_cwd_overrides_session_facts_for_command_verification(self) -> None:
         self.project_statuses()
@@ -440,13 +436,8 @@ class WaitingRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(saved["errors"], 0)
         self.assert_same_folder(saved["condition"]["cwd"], self.project)
-        self.assert_same_folder((self.project / "checked").read_text(), self.project)
-        self.assertFalse((self.helper / "checked").exists())
         self.assertEqual(first["actions"], [])
-        (self.project / "status").write_text("ready")
-        self.tick(seconds=1)
-        self.assertEqual(self.saved_wait(wait, pane=72)["state"], "fired")
-        self.assertFalse((self.helper / "checked").exists())
+        self.assert_pane_wait_runs_in_project(wait)
 
     def test_legacy_pane_command_without_saved_cwd_reports_error_without_running(self) -> None:
         self.project_statuses()

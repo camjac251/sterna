@@ -1,14 +1,13 @@
 """Run the notification transition policy in the same Qt JS engine as Plasma."""
-import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 
+from qml import QML, run_qml
+
 
 ROOT = Path(__file__).resolve().parents[1]
-QML = shutil.which("qml6") or shutil.which("qml") or "/usr/lib/qt6/bin/qml"
 
 
 @unittest.skipUnless(Path(QML).is_file(), "Install the Qt 6 qml tool first")
@@ -18,7 +17,7 @@ class NotificationPolicyTest(unittest.TestCase):
             root = Path(directory)
             for name in ("Notifications.js", "Usage.js"):
                 shutil.copy2(ROOT / "contents/ui" / name, root / name)
-            (root / "test.qml").write_text('''import QtQuick
+            run_qml(self, root, '''import QtQuick
 import "Notifications.js" as Notifications
 import "Usage.js" as Usage
 Item {
@@ -58,14 +57,7 @@ Item {
         }
     }
 }
-''')
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
-                       QT_FORCE_STDERR_LOGGING="1", QT_LOGGING_TO_CONSOLE="1")
-            result = subprocess.run([QML, str(root / "test.qml")], env=env,
-                                    capture_output=True, text=True, timeout=15)
-            output = result.stdout + result.stderr
-            self.assertEqual(result.returncode, 0, output)
-            self.assertIn("PASS notification policy", output)
+''', "PASS notification policy")
 
     def test_thresholds_escalate_once_and_resets_rearm(self):
         self.policy('''

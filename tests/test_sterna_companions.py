@@ -21,9 +21,7 @@ class CompanionStatusTests(unittest.TestCase):
     """What the About pages say about tern-awui, omp-stretch and omp-compact."""
 
     def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.home = Path(scratch.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.agent = self.home / ".omp" / "agent"
         self.omp_plugins = self.home / ".omp" / "plugins"
         self.tern_plugins = self.home / "tern-config" / "plugins"
@@ -37,8 +35,7 @@ class CompanionStatusTests(unittest.TestCase):
             # Never the real Tern: its plugin folder is the user's.
             mock.patch.object(companions.shutil, "which", return_value=None),
         ):
-            patch.start()
-            self.addCleanup(patch.stop)
+            self.enterContext(patch)
         os.environ.pop("TERN_EXE", None)
         os.environ.pop("PI_CONFIG_DIR", None)
         os.environ.pop("OMP_AGENT_DIR", None)

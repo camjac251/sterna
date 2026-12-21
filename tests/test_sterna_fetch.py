@@ -122,20 +122,16 @@ def run_main(*arguments: str, cli: str = TRUE_EXECUTABLE) -> dict:
 
 class IsolatedUsageTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
-        environment = mock.patch.dict(fetch.os.environ, {
-            "HOME": directory.name,
-            "USERPROFILE": directory.name,  # the home on Windows
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(fetch.os.environ, {
+            "HOME": str(self.home),
+            "USERPROFILE": str(self.home),  # the home on Windows
             "XDG_STATE_HOME": str(self.home / ".local" / "state"),
             "XDG_CONFIG_HOME": str(self.home / ".config"),
             "CODEX_HOME": str(self.home / ".codex"),
             "CLAUDE_CONFIG_DIR": str(self.home / ".claude"),
             "MERIDIAN_PORT": "3456",
-        })
-        environment.start()
-        self.addCleanup(environment.stop)
+        }))
         # Keys in the machine's environment would count as provider logins.
         for names in fetch.USAGE_CREDENTIAL_ENV.values():
             for name in names:
@@ -238,9 +234,7 @@ class OmpUsageTests(IsolatedUsageTestCase):
         # Only the fake: the machine's own omp must not be found.
         fetch.os.environ["PATH"] = self.omp_bin
         # Meridian is not running.
-        offline = mock.patch.object(fetch, "_read_http_body", side_effect=OSError("Meridian offline"))
-        offline.start()
-        self.addCleanup(offline.stop)
+        self.enterContext(mock.patch.object(fetch, "_read_http_body", side_effect=OSError("Meridian offline")))
 
     def window(self, hours: int, reset_in_hours: float, with_duration: bool = True, window_id: str = "") -> dict:
         window = {"id": window_id or f"{hours}h", "resetsAt": self.now_ms + int(reset_in_hours * self.HOUR_MS)}
@@ -960,17 +954,6 @@ class ClaudeAccountTests(IsolatedUsageTestCase):
         self.assertEqual((good["ok"], good["primary"]["usedPercent"]), (True, 30))
         self.assertEqual(fetch._meridian_seat_resets({"available": 1, "expiresAt": [1e20]}),
                          {"count": 1, "soonestExpiresAt": None})
-
-    def test_expired_saved_reset_is_not_served(self) -> None:
-        path = Path(fetch._state_file(fetch.CLAUDE_RESET_CACHE_NAME))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        now = dt.datetime.now(dt.timezone.utc)
-        for offset, served in ((-60, False), (3600, True)):
-            with self.subTest(offset=offset):
-                credits = {"count": 1, "soonestExpiresAt": (now + dt.timedelta(seconds=offset)).isoformat()}
-                path.write_text(json.dumps({"a@example.com": {"at": time.time(), "credits": credits}}))
-                self.assertEqual(fetch._claude_reset_credits_for("a@example.com", None, False),
-                                 credits if served else None)
 
 
 class UsageCacheTests(IsolatedUsageTestCase):
@@ -2049,26 +2032,6 @@ class ClaudeRotationTests(RotationTestCase):
         self.assertEqual(cached()["claudeRotation"]["accountAvailability"], {"a@example.com": "blocked"})
         (self.directory / "meridian-state.json").unlink()
         self.assertIsNone(cached()["claudeRotation"])
-
-
-class SessionWindowClampTests(unittest.TestCase):
-    def test_only_a_codex_weekly_reset_ends_the_session_window_early(self) -> None:
-        # Claude's weekly rollover does not clear the running 5h session.
-        for provider, weekly_reset, expected in (
-            ("codex", "2026-09-26T20:00:00Z",
-             {"resetsAt": "2026-09-26T20:00:00Z", "startsAt": "2026-09-26T16:49:00Z"}),
-            ("codex", "2026-09-30T20:00:00Z", {"resetsAt": "2026-09-26T21:49:00Z"}),
-            ("claude", "2026-09-26T20:00:00Z", {"resetsAt": "2026-09-26T21:49:00Z"}),
-        ):
-            with self.subTest(provider=provider, weekly_reset=weekly_reset):
-                primary = fetch._normalize_record(provider, {"usage": {
-                    "primary": {"usedPercent": 64, "windowMinutes": 300,
-                                "resetsAt": "2026-09-26T21:49:00Z"},
-                    "secondary": {"usedPercent": 71, "windowMinutes": 10080,
-                                  "resetsAt": weekly_reset},
-                }})["primary"]
-                self.assertEqual({key: primary[key] for key in ("resetsAt", "startsAt") if key in primary},
-                                 expected)
 
 
 class ResetCreditTests(unittest.TestCase):

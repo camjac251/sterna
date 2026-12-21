@@ -25,19 +25,13 @@ LINUX_DESKTOP = "Plasma integration (env files, mimeapps.list) exists only on Li
 
 class IntegrationPlatformTests(unittest.TestCase):
     def setUp(self) -> None:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         # The paths are built at import, from HOME and the XDG variables.
-        environment = mock.patch.dict(os.environ)
-        environment.start()
-        self.addCleanup(environment.stop)
+        self.enterContext(mock.patch.dict(os.environ))
         for name in ("OMP_AGENT_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
             os.environ.pop(name, None)
         self.installer = self.load_installer()
-        commands = mock.patch.object(self.installer.subprocess, "run")
-        self.commands = commands.start()
-        self.addCleanup(commands.stop)
+        self.commands = self.enterContext(mock.patch.object(self.installer.subprocess, "run"))
         self.omp_link = self.home / ".omp/agent/extensions/sterna-waitingfor.ts"
 
     def load_installer(self):

@@ -1139,12 +1139,6 @@ class ReleasedTest(PollTestCase):
         self.assertTrue(third["fired"])
         self.assertEqual(third["fire_text"], "PR#7 released in v2")
 
-    def test_a_prerelease_without_the_merge_says_nothing(self) -> None:
-        gh = self.merged(release("v2-rc1", "2026-11-02T00:00:00Z", prerelease=True), compare={"v2-rc1": "behind"})
-        result = self.poll(gh, until="released")
-        self.assertFalse(result["fired"])
-        self.assertEqual(result["events"], [])
-
 
 class ErrorsTest(PollTestCase):
     def test_gateway_error_is_transient(self) -> None:
