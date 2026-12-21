@@ -565,16 +565,7 @@ def _claude_reset_credits_for(
     """
     key = (email or "").strip().casefold()
     path = _state_file(CLAUDE_RESET_CACHE_NAME)
-
-    def load() -> dict:
-        try:
-            with open(path, encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
-
-    entry = load().get(key) if key else None
+    entry = state_paths.read_json_object(path).get(key) if key else None
     entry = entry if isinstance(entry, dict) else None
     cached = entry.get("credits") if entry and isinstance(entry.get("credits"), dict) else None
     if cached is not None:
@@ -597,7 +588,7 @@ def _claude_reset_credits_for(
             with open(path + ".lock", "a", encoding="utf-8") as lock:
                 state_paths.make_private(lock.fileno())
                 state_paths.lock(lock)
-                data = load()
+                data = state_paths.read_json_object(path)
                 data[key] = {"at": time.time(), "credits": credits}
                 state_paths.write_file(path, json.dumps(data), durable=False)
         except OSError:
@@ -1866,12 +1857,8 @@ def _cached_usage_record(record: object, now: _dt.datetime) -> dict | None:
 
 
 def _usage_cache_payload() -> dict:
-    try:
-        with open(_state_file(USAGE_CACHE_NAME), encoding="utf-8") as fh:
-            payload = json.load(fh)
-    except (OSError, ValueError):
-        return {}
-    return payload if isinstance(payload, dict) and payload.get("version") == 1 else {}
+    payload = state_paths.read_json_object(_state_file(USAGE_CACHE_NAME))
+    return payload if payload.get("version") == 1 else {}
 
 
 def _usage_cache_entries(payload: dict, now: _dt.datetime) -> dict[str, dict]:
@@ -2244,13 +2231,7 @@ def _forecast_eta(
 
 
 def _forecast_cache_read(max_age: float | None) -> dict | None:
-    try:
-        with open(_state_file(FORECAST_CACHE_NAME), "r", encoding="utf-8") as fh:
-            cached = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(cached, dict):
-        return None
+    cached = state_paths.read_json_object(_state_file(FORECAST_CACHE_NAME))
     payload = cached.get("forecast")
     if not isinstance(payload, dict):
         return None

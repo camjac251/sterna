@@ -39,6 +39,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
+import omp_sessions
 import state_paths
 import stretch_text
 
@@ -487,11 +488,7 @@ def _report_tick_failure(error: BaseException) -> None:
     with contextlib.suppress(Exception):
         with _writer_lock():
             path = _view_path()
-            try:
-                view = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                view = None
-            view = view if isinstance(view, dict) else {}
+            view = state_paths.read_json_object(path)
             last = view.get("health") if isinstance(view.get("health"), dict) else {}
             health = {"checked_at": None, "agents_stale_since": None, **last}
             health.update(
@@ -685,33 +682,19 @@ class Omp:
         db = self.root / "history.db"
         if not ids or not db.is_file():
             return {}, {}
-        marks = ",".join("?" * len(ids))
         titles: dict[str, str] = {}
         recaps: dict[str, tuple[str, int]] = {}
         try:
-            con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.5)
+            with omp_sessions.history_db(db) as con:
+                with contextlib.suppress(sqlite3.Error):
+                    titles = {sid: _text(title) for sid, title in omp_sessions.title_rows(con, ids)}
+                with contextlib.suppress(sqlite3.Error):
+                    for sid, recap, created_at in omp_sessions.recap_rows(con, ids):
+                        recap = " ".join(_text(recap).split())
+                        if recap:
+                            recaps[sid] = (recap[:RECAP_CHARS], created_at if isinstance(created_at, int) else 0)
         except sqlite3.Error:
             return {}, {}
-        try:
-            with contextlib.suppress(sqlite3.Error):
-                titles = {
-                    sid: _text(title) for sid, title in con.execute(
-                        f"SELECT session_id, title FROM session_titles WHERE session_id IN ({marks})",
-                        ids,
-                    )
-                }
-            with contextlib.suppress(sqlite3.Error):
-                # Oldest first, so the newest recap of each session wins.
-                for sid, recap, created_at in con.execute(
-                    f"SELECT session_id, recap, created_at FROM session_recaps WHERE session_id IN ({marks})"
-                    " ORDER BY created_at, id",
-                    ids,
-                ):
-                    recap = " ".join(_text(recap).split())
-                    if recap:
-                        recaps[sid] = (recap[:RECAP_CHARS], created_at if isinstance(created_at, int) else 0)
-        finally:
-            con.close()
         return titles, recaps
 
     @staticmethod
@@ -1047,37 +1030,28 @@ def _last_reply(path: Path, since: float) -> str | None:
     try:
         size = path.stat().st_size
         with open(path, "rb") as source:
-            chunk = REPLY_TAIL_BYTES
-            while True:
-                start = max(0, size - chunk)
-                source.seek(start)
-                rows = source.read(size - start).split(b"\n")
-                if start:
-                    rows = rows[1:]  # the first may be cut
-                for row in reversed(rows):
-                    if not row.startswith(b"{"):
-                        continue
-                    try:
-                        entry = json.loads(row)
-                    except ValueError:
-                        continue  # one still being written
-                    if not isinstance(entry, dict):
-                        continue
-                    stamp = _entry_stamp(entry)
-                    if stamp is not None and stamp < since:
-                        return None
-                    message = entry.get("message")
-                    if (
-                        entry.get("type") == "message" and isinstance(message, dict)
-                        and message.get("role") == "assistant"
-                    ):
-                        # With omp-stretch installed, the reader sees its replies as short forms.
-                        text = _message_text(message.get("content"), stretch_text.reply_preview).strip()
-                        if text:
-                            return text
-                if not start:
+            for row in omp_sessions.lines_backward(source, size, REPLY_TAIL_BYTES):
+                if not row.startswith(b"{"):
+                    continue
+                try:
+                    entry = json.loads(row)
+                except ValueError:
+                    continue  # one still being written
+                if not isinstance(entry, dict):
+                    continue
+                stamp = _entry_stamp(entry)
+                if stamp is not None and stamp < since:
                     return None
-                chunk *= 4
+                message = entry.get("message")
+                if (
+                    entry.get("type") == "message" and isinstance(message, dict)
+                    and message.get("role") == "assistant"
+                ):
+                    # With omp-stretch installed, the reader sees its replies as short forms.
+                    text = _message_text(message.get("content"), stretch_text.reply_preview).strip()
+                    if text:
+                        return text
+        return None
     except OSError:
         return None
 
@@ -1259,11 +1233,8 @@ class PrCache:
         self.statuses: dict[str, dict] = {}
         self.dirty = False
         self.now = now or _now()
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        if isinstance(data, dict) and data.get("version") == PR_CACHE_VERSION:
+        data = state_paths.read_json_object(self.path)
+        if data.get("version") == PR_CACHE_VERSION:
             sessions, statuses = data.get("sessions"), data.get("statuses")
             if isinstance(sessions, dict) and isinstance(statuses, dict):
                 stamp = self.now.timestamp()
@@ -6596,11 +6567,7 @@ class RecapCache:
         self.path = state_paths.state_dir() / "recaps.json"
         self.now = now or _now()
         self.sessions: dict[str, dict] = {}
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        rows = data.get("sessions") if isinstance(data, dict) else None
+        rows = state_paths.read_json_object(self.path).get("sessions")
         for session, row in (rows.items() if isinstance(rows, dict) else ()):
             if (
                 isinstance(row, dict) and isinstance(row.get("recap"), str)
@@ -6818,11 +6785,7 @@ class LabelCache:
     def __init__(self):
         self.path = state_paths.state_dir() / "labels.json"
         self.sessions: dict[str, dict] = {}
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        rows = data.get("sessions") if isinstance(data, dict) else None
+        rows = state_paths.read_json_object(self.path).get("sessions")
         stamp = _now().timestamp()
         for session, row in (rows.items() if isinstance(rows, dict) else ()):
             if (

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import json
 import os
 import shutil
 import tempfile
@@ -117,6 +118,16 @@ def write_file(path: str | os.PathLike, text: str, durable: bool) -> None:
         raise
     if durable:
         fsync_dir(path.parent)
+
+
+def read_json_object(path: str | os.PathLike) -> dict:
+    """The JSON object in `path`; {} when it is missing, unreadable or not an object."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 # Earlier versions kept these in ~/.codexbar/ next to the CLI's own files.

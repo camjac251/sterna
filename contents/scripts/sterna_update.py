@@ -102,11 +102,7 @@ def parse_version(text: object) -> tuple[int, int, int] | None:
 
 
 def _metadata_version(package: Path) -> str:
-    try:
-        data = json.loads((package / "metadata.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    plugin = data.get("KPlugin") if isinstance(data, dict) else None
+    plugin = state_paths.read_json_object(package / "metadata.json").get("KPlugin")
     version = plugin.get("Version") if isinstance(plugin, dict) else None
     return version.strip() if isinstance(version, str) else ""
 
@@ -155,14 +151,6 @@ def fetch_latest(url: str, releases: str = RELEASES_URL) -> dict:
     }
 
 
-def _read_cache(path: Path) -> dict:
-    try:
-        cached = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return cached if isinstance(cached, dict) else {}
-
-
 def _fresh(cached: dict, max_age: float, now: float) -> bool:
     checked = cached.get("checkedAt")
     if not isinstance(checked, (int, float)) or isinstance(checked, bool) or checked > now:
@@ -201,7 +189,7 @@ def latest_release(max_age: float = SUCCESS_TTL, now: float | None = None,
     slug, cache, variable = _repository(repository)
     path = state_paths.state_dir() / cache
     now = time.time() if now is None else now
-    cached = _read_cache(path)
+    cached = state_paths.read_json_object(path)
     if _fresh(cached, max_age, now):
         return cached, False
     answer: dict = {"checkedAt": int(now)}
@@ -369,12 +357,8 @@ def _plasma_install(source: Path, build: Path) -> str:
 
 def _built_from(package: Path) -> tuple[Path | None, Path | None]:
     """The checkout and build folder contents/build.json names; Nones without one."""
-    try:
-        recorded = json.loads((package / "contents" / "build.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None, None
-    source = recorded.get("source") if isinstance(recorded, dict) else None
-    build = recorded.get("build") if isinstance(recorded, dict) else None
+    recorded = state_paths.read_json_object(package / "contents" / "build.json")
+    source, build = recorded.get("source"), recorded.get("build")
     if not isinstance(source, str) or not os.path.isabs(source):
         return None, None
     return Path(source), Path(build) if isinstance(build, str) and os.path.isabs(build) else Path(source) / "build"

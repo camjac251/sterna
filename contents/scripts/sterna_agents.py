@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Callable, NamedTuple
 from urllib.parse import unquote
 
+import omp_sessions
 import state_paths
 import stretch_text
 
@@ -1244,8 +1245,8 @@ def _find_pi_rollout(cwd: str, tool: str = "omp") -> str:
     if tool == "pi":
         folders = [Path.home() / ".pi" / "agent" / "sessions" / slug]
     else:
-        omp_sessions = Path.home() / ".omp" / "agent" / "sessions"
-        folders = [omp_sessions / _omp_dir_name(cwd), omp_sessions / slug]
+        omp_root = Path.home() / ".omp" / "agent" / "sessions"
+        folders = [omp_root / _omp_dir_name(cwd), omp_root / slug]
     for base in folders:
         if not base.is_dir():
             continue
@@ -1390,11 +1391,8 @@ def _tern_pane(pid: int) -> int | None:
 def _extension_reports(path: str, _mtime_ns: int, _size: int) -> tuple[tuple[str, int | None, int | None, int], ...]:
     """(session, pane, pid, report ms) for each session waiting.json maps to a
     Tern pane or a process, parsed once per version of the file."""
-    try:
-        state = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError):
-        return ()
-    if not isinstance(state, dict) or not isinstance(heard := state.get("extensions"), dict):
+    state = state_paths.read_json_object(path)
+    if not isinstance(heard := state.get("extensions"), dict):
         return ()
     panes, pids = state.get("extension_panes"), state.get("extension_pids")
     panes = panes if isinstance(panes, dict) else {}
@@ -1479,33 +1477,23 @@ def _newest_turn(path: Path, header: dict) -> tuple[int, str]:
     try:
         size = path.stat().st_size
         with open(path, "rb") as f:
-            chunk = 64 * 1024
-            while True:
-                f.seek(max(0, size - chunk))
-                lines = f.read(chunk).decode("utf-8", "replace").split("\n")
-                if chunk < size:
-                    lines = lines[1:]  # the first line may be cut
-                for line in reversed(lines):
-                    if not line.startswith("{"):
-                        continue
-                    try:
-                        entry = json.loads(line)
-                    except (ValueError, RecursionError):
-                        continue
-                    if not isinstance(entry, dict) or entry.get("type") == "session":
-                        chunk = size
-                        break
-                    kind = entry.get("type")
-                    message = entry.get("message")
-                    custom = (entry.get("customType") if kind == "custom_message"
-                              else message.get("customType") if isinstance(message, dict) else None)
-                    stamp = _ts_ms(entry.get("timestamp"))
-                    if kind in _OMP_TURN_TYPES and custom != _OMP_NOT_A_TURN and stamp:
-                        entry_id = entry.get("id")
-                        return stamp, entry_id if isinstance(entry_id, str) else ""
-                if chunk >= size:
+            for line in omp_sessions.lines_backward(f, size):
+                if not line.startswith(b"{"):
+                    continue
+                try:
+                    entry = json.loads(line.decode("utf-8", "replace"))
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(entry, dict) or entry.get("type") == "session":
                     break
-                chunk *= 4
+                kind = entry.get("type")
+                message = entry.get("message")
+                custom = (entry.get("customType") if kind == "custom_message"
+                          else message.get("customType") if isinstance(message, dict) else None)
+                stamp = _ts_ms(entry.get("timestamp"))
+                if kind in _OMP_TURN_TYPES and custom != _OMP_NOT_A_TURN and stamp:
+                    entry_id = entry.get("id")
+                    return stamp, entry_id if isinstance(entry_id, str) else ""
     except OSError:
         pass
     return _ts_ms(header.get("timestamp")), ""
@@ -1923,21 +1911,11 @@ def _attach_omp_recaps(
     if not db.is_file():
         return
     try:
-        con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.5)
-        try:
-            # Oldest first, so the newest recap of each session wins; `id`
-            # orders recaps written within one second.
-            rows = con.execute(
-                "SELECT session_id, recap, created_at FROM session_recaps"
-                f" WHERE session_id IN ({','.join('?' * len(by_id))})"
-                " ORDER BY created_at, id",
-                list(by_id),
-            ).fetchall()
-        finally:
-            con.close()
+        with omp_sessions.history_db(db) as con:
+            rows = omp_sessions.recap_rows(con, list(by_id))
+            newest = {sid: (recap, created_at) for sid, recap, created_at in rows}
     except sqlite3.Error:
         return
-    newest = {session_id: (recap, created_at) for session_id, recap, created_at in rows}
     for session_id, (recap, created_at) in newest.items():
         record = by_id.get(session_id)
         if record is None or not isinstance(recap, str) or not isinstance(created_at, int):
@@ -2413,23 +2391,16 @@ def _omp_prompt_sessions() -> dict[str, tuple[int, str]]:
     if not db.is_file():
         return {}
     try:
-        con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.5)
-        try:
+        with omp_sessions.history_db(db) as con:
             rows = con.execute(
                 "SELECT session_id, MAX(created_at) FROM history"
                 " WHERE session_id IS NOT NULL AND session_id != ''"
                 " GROUP BY session_id"
             ).fetchall()
             try:
-                titles = {
-                    sid: title[:4096] for sid, title in con.execute(
-                        "SELECT session_id, title FROM session_titles"
-                    ) if isinstance(title, str)
-                }
+                titles = {sid: title[:4096] for sid, title in omp_sessions.title_rows(con) if isinstance(title, str)}
             except sqlite3.Error:
                 titles = {}
-        finally:
-            con.close()
     except sqlite3.Error:
         return {}
     return {
@@ -2817,11 +2788,8 @@ def search_history(query: str, payload: dict) -> dict:
     if not words:
         return {"records": [], "searched": 0, "more": False}
     path = state_paths.state_dir() / "history-index.json"
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError):
-        saved = None
-    current = isinstance(saved, dict) and saved.get("version") == _SEARCH_INDEX_VERSION
+    saved = state_paths.read_json_object(path)
+    current = saved.get("version") == _SEARCH_INDEX_VERSION
     saved = saved.get("files") if current else None
     saved = saved if isinstance(saved, dict) else {}
     known = {key for key in map(_record_key, payload["agents"] + payload["history"]) if key}
