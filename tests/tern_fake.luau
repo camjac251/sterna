@@ -93,6 +93,7 @@ do
 	end
 	fake.reset()
 	fake.handlers = {}
+	fake.blocks = {} -- id -> the spec given to tern.block.define
 
 	-- The runs whose argv names `script`, oldest first.
 	function fake.runsOf(script: string): { any }
@@ -186,6 +187,11 @@ do
 		pane = {
 			list = function(): { any }
 				return fake.panes
+			end,
+		},
+		block = {
+			define = function(id: string, spec: any)
+				fake.blocks[id] = spec
 			end,
 		},
 		now = function(): number

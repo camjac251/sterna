@@ -4408,6 +4408,14 @@ tern.block.define("dashboard", {
 		return "Sterna · " .. TAB_NAMES[b.tab]
 	end,
 
+	-- `tern.pane.list` names a closed pane a little longer, so `prune` keeps it.
+	-- Drawing it then raises, which left `store.scanning` set and ended the sweeps.
+	unmount = function(b: Block)
+		b.closed = true
+		blocks[b.cx.pane] = nil
+		publishOpen()
+	end,
+
 	view = function(b: Block, cx: BlockCx): BlockView
 		local now = os.time()
 		local main: { Node } = { tabsNode(b) }

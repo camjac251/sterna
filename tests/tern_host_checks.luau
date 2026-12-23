@@ -310,6 +310,25 @@ do (function()
 		detect({})
 	end)
 
+	check("scanAgents: runs after a dashboard closes, while the pane list still names it", function()
+		fresh("d1")
+		local b = fakeBlock()
+		b.tab = "agents"
+		function b.cx.render()
+			error("plugin pane instance was unmounted")
+		end
+		blocks[99] = b
+		fake.panes = { { pane = 99 } }
+		local unmount = fake.blocks.dashboard.unmount
+		if unmount then
+			unmount(b, b.cx)
+		end
+		local ok, err = pcall(scanAgents)
+		blocks[99] = nil
+		assert(ok, err)
+		assert(#fake.runsOf("sterna_agents.py") == 1, "no sweep")
+	end)
+
 	check("scanAgents: no history limit, and a minute's wait after a failure", function()
 		fresh("d1")
 		scanAgents()
