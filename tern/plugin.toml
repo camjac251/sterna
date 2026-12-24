@@ -1,7 +1,7 @@
 schema = 1
 id = "sterna"
 name = "Sterna"
-version = "2.0.1"
+version = "2.1.0"
 description = "Coding-agent sessions you can search and jump to, set-aside sessions that come back when their wait fires, and AI provider usage."
 icon = "gauge"
 host = "host.luau"

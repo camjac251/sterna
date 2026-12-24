@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.1.0 (2026-12-24)
+
 ### New: session sidebar
 
 **Press `Ctrl+Alt+E` in Tern to see and switch between your coding agents beside the terminal.**
