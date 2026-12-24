@@ -32,6 +32,7 @@
 - Stop wait asks for confirmation in the sidebar header without blocking the terminal.
 - Update commands work when the checkout path ends in a space.
 - Tern tints working, blocked and waiting rows again, and the session card's outcome banner.
+- The agent list keeps updating after the dashboard closes.
 
 ## 2.0.1 (2026-12-10)
 
