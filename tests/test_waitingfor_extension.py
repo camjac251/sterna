@@ -82,7 +82,8 @@ if (call.prompts) for (let i = 0; i < 200 && acks().length < call.prompts; i++) 
 if (!call.tool) await Bun.sleep(300);
 const panel = widgets["waitingfor-panel"]?.(null, { fg: (_tone, text) => text })?.render(Number(process.env.PANEL_WIDTH || 200)).map((row) => row.slice(1)).join("\n") ?? null;
 handlers.session_shutdown();
-console.log(JSON.stringify({ panel, result, sent, acks: acks() }));
+const features = log().find((args) => args[0] === "heartbeat")?.at(-1);
+console.log(JSON.stringify({ panel, result, sent, acks: acks(), features }));
 process.exit(0);
 """
 
@@ -106,9 +107,14 @@ class ExtensionTests(unittest.TestCase):
             (scripts / SCRIPT_PATH.name).write_text(FAKE_CLI, encoding="utf-8")
             return run_extension_driver(
                 self, DRIVER, SID=SID, EXTENSION=str(extension), CALL=json.dumps(call), CLI_LOG=str(root / "cli.log"),
-                XDG_STATE_HOME=str(root / "state"), OMP_AGENT_DIR=str(root / "omp"), PI_CODING_AGENT_DIR="", TERN_PANE="",
-                **env,
+                XDG_STATE_HOME=str(root / "state"), OMP_AGENT_DIR=str(root / "omp"), PI_CODING_AGENT_DIR="",
+                **{"TERN_PANE": "", **env},
             )
+
+    def test_an_omp_without_the_title_modules_offers_no_new_title(self) -> None:
+        answer = self.drive({"line": "help"}, TERN_PANE="7")
+        self.assertEqual(answer["features"], "menu,activity")
+        self.assertIn("/wait help", answer["panel"] or "")
 
     def test_a_date_followed_by_an_unreadable_clock_is_refused(self) -> None:
         answer = run_extension_driver(self, r"""

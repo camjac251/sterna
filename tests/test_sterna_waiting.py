@@ -2173,7 +2173,7 @@ class MenuRequestTests(Case):
         self.heartbeat(SID, "--pane", "52")
         self.assertEqual(list(self.run_cli("list")["extension_panes"]), ["52"])
 
-    RENAME_FEATURES = ("--features", "menu,activity,rename-auto")
+    RENAME_FEATURES = ("--features", "menu,activity,session-title")
     RENAME_TARGET = ("--pane", "52", "--pid", "4242")
 
     def rename(self, expect: int = 0) -> dict:
@@ -7563,7 +7563,7 @@ def run_extension_driver(test: unittest.TestCase, code: str, **env: str) -> dict
         script = Path(folder) / "driver.mjs"
         script.write_text(code, encoding="utf-8")
         done = subprocess.run(
-            ["bun", "run", "--preload", str(OMP_HOST_STUB), str(script)], cwd=folder, capture_output=True, encoding="utf-8", timeout=60,
+            ["bun", "run", "--no-install", "--preload", str(OMP_HOST_STUB), str(script)], cwd=folder, capture_output=True, encoding="utf-8", timeout=60,
             env={**os.environ, "EXTENSION": str(EXTENSION_PATH), **env},
         )
     test.assertEqual(done.returncode, 0, done.stderr)

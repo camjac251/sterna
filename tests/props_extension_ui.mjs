@@ -1,9 +1,15 @@
-// Deterministic generated host scenarios. Only the external process boundary is faked.
+// Deterministic generated host scenarios. Fake only the process and omp host boundaries.
 import assert from "node:assert/strict";
-import { mock, test } from "bun:test";
+import { mock, onTestFinished, setSystemTime, test } from "bun:test";
 let active;
 mock.module("node:child_process", () => ({ execFile(file, argv, options, callback) {
     const fixture = active;
+    if (file === "omp") {
+        const run = { args: argv, input: "" };
+        const { error = null, stdout = "", stderr = "" } = fixture.replies[fixture.runs.push(run) - 1];
+        Promise.resolve().then(() => callback(error, stdout, stderr));
+        return { stdin: { on() {}, end(text) { run.input = text; } } };
+    }
     const args = file === "gh" ? argv : argv.slice(argv.findIndex(a => a.endsWith("sterna_waiting.py")) + 1);
     fixture.calls.push({ file, args });
     Promise.resolve().then(() => fixture.answer(file, args)).then(answer => {
@@ -11,7 +17,20 @@ mock.module("node:child_process", () => ({ execFile(file, argv, options, callbac
         else callback(null, file === "gh" ? String(answer) : JSON.stringify(answer), "");
     }).catch(error => callback(error, "", error.message));
 } }));
+mock.module("@oh-my-pi/pi-coding-agent/config/settings", () => ({ settings: {} }));
+mock.module("@oh-my-pi/pi-coding-agent/utils/title-settings", () => ({
+    cfgTitleGenerator: { get: () => "fork" }, cfgTitleIcons: { get: () => "emoji" },
+}));
+mock.module("@oh-my-pi/pi-coding-agent/utils/title-generator", () => ({ nerdGlyphsActive: () => false }));
+mock.module("@oh-my-pi/pi-coding-agent/utils/title-card", () => ({
+    parseCardTitleReply: text => /<title>(.+?)<\/title>/.exec(text)?.[1] ?? null,
+    splitCardTitle: text => /^\[[A-Z]+\] /.exec(text),
+    parseCardReply: text => text || null,
+    formatCardTitle: (card, title) => `${card} ${title}`,
+}));
+mock.module("@oh-my-pi/pi-utils", () => ({ prompt: { render: template => template } }));
 const api = await import(process.env.EXTENSION);
+await import(process.env.EXTENSION.replace("waitingfor.ts", "session-title.ts")); // its first load outlasts drain()
 const theme = { fg: (_tone, text) => text };
 const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
 const option = (args, name) => {
@@ -54,7 +73,6 @@ function host(options = {}) {
     };
     const chain = new Proxy(function () {}, { get: () => chain, apply: () => chain });
     api.default({ zod: chain, logger: { debug(error, detail) { f.errors ??= []; f.errors.push(detail); } },
-        events: f.events,
         on(name, fn) { f.handlers[name] = fn; }, registerShortcut() {},
         registerCommand(name, spec) { f.command = spec; }, registerTool(spec) { f.tool = spec; },
         sendUserMessage(text) {
@@ -98,26 +116,118 @@ function host(options = {}) {
     return f;
 }
 
-test("a sidebar rename runs only once in the owning omp, without sending a message", async () => {
-    const renamed = [];
-    const f = host({ pane: "52", events: {
-        hasListeners: name => name === "sterna:rename-auto",
-        emit: (name, data) => renamed.push([name, data.ctx.sessionManager.getSessionId()]),
-    } });
-    await f.start();
-    const request = { seq: 1, at: new Date().toISOString(), pane: 52, pid: process.pid };
+const message = (role, content) => ({ type: "message", message: { role, content } });
+async function titleHost(replies = []) {
+    const changed = Promise.withResolvers();
+    const f = host({ pane: "52", title: "Opening topic", branch: [message("user", "Fix preview redraw")],
+        forks: 0, runs: [], replies, writes: [], changed: changed.promise,
+    });
+    // Keep local TITLE_SYSTEM.md overrides out of the fork decision.
+    const root = process.env.XDG_STATE_HOME;
+    if (root) {
+        f.ctx.cwd = root;
+        for (const key of ["HOME", "PI_CODING_AGENT_DIR"]) {
+            const previous = process.env[key];
+            process.env[key] = root;
+            onTestFinished(() => {
+                if (previous === undefined) delete process.env[key];
+                else process.env[key] = previous;
+            });
+        }
+    }
+    onTestFinished(f.end);
+    f.ctx.model = { id: "session" };
+    f.ctx.models = { resolve: role => role === "@tiny" && replies.length ? { provider: { id: "test" }, id: "small" } : undefined };
+    f.ctx.sessionManager.getSessionName = () => f.title;
+    f.ctx.sessionManager.setSessionName = async (name, source) => {
+        f.writes.push([name, source]);
+        f.title = name;
+        changed.resolve();
+        return true;
+    };
     const view = f.view;
-    f.view = () => ({ ...view(), rename_requests: { [f.id]: request } });
-    await f.fire(60000);
-    await f.fire(60000);
-    Object.assign(request, { seq: 2, pid: process.pid + 1 });
-    await f.fire(60000);
-    Object.assign(request, { seq: 3, pid: process.pid, pane: 53 });
-    await f.fire(60000);
-    Object.assign(request, { seq: 4, pane: 52, at: new Date(0).toISOString() });
-    await f.fire(60000);
-    f.end();
-    assert.deepEqual(renamed, [["sterna:rename-auto", f.id]]);
+    f.request = (seq, overrides = {}, session = f.id) => {
+        const request = { seq, at: new Date().toISOString(), pane: 52, pid: process.pid, ...overrides };
+        f.view = () => ({ ...view(), rename_requests: { [session]: request } });
+        return f.fire(60000);
+    };
+    // A view starts generation independently. Wait until the model actually has the request.
+    f.click = async seq => {
+        const started = Promise.withResolvers(), answer = Promise.withResolvers();
+        f.ctx.runEphemeralTurn = () => { f.forks++; started.resolve(); return answer.promise; };
+        await f.request(seq);
+        await started.promise;
+        return replyText => answer.resolve({ replyText });
+    };
+    await f.start();
+    return f;
+}
+
+test("only the owning pane renames once, keeping a plain title without a card model or a chat message", async () => {
+    const f = await titleHost();
+    const beat = f.calls.find(c => c.args[0] === "heartbeat");
+    assert.ok(option(beat.args, "features").split(",").includes("session-title"));
+    const finish = await f.click(1);
+    finish("<title>Fix preview redraw</title>");
+    await f.changed;
+    await f.fire(60000); // same view
+    await f.request(2, { pid: process.pid + 1 });
+    await f.request(3, { pane: 53 });
+    await f.request(4, {}, "another-session");
+    const at = new Date();
+    setSystemTime(new Date(at.getTime() + 60000));
+    try {
+        await f.request(5, { at: at.toISOString() }); // after activation, but expired
+        await new Promise(setImmediate);
+    } finally {
+        setSystemTime();
+    }
+    assert.equal(f.forks, 1);
+    assert.deepEqual(f.writes, [["Fix preview redraw", "auto"]]);
+    assert.deepEqual(f.runs, []);
+    assert.deepEqual(f.sent, []);
+});
+
+test("a newer click supersedes an unfinished title, and a manual edit wins while a reply is pending", async () => {
+    const f = await titleHost();
+    const first = await f.click(1), second = await f.click(2);
+    first("<title>Stale first reply</title>");
+    await drain(); // the second click must win even before it has changed the title
+    second("<title>Repair preview redraw</title>");
+    await f.changed;
+    const third = await f.click(3);
+    f.title = "My chosen title";
+    third("<title>Replace manual edit</title>");
+    await drain();
+    assert.deepEqual(f.writes, [["Repair preview redraw", "auto"]]);
+    assert.equal(f.title, "My chosen title");
+});
+
+test("a declined fork sends filtered conversation to tiny on stdin and a card call that can't start leaves the plain title", async () => {
+    const f = await titleHost([
+        { stdout: "Repair preview redraw\nExtra explanation" },
+        { error: Object.assign(new Error("spawn omp ENOENT"), { code: "ENOENT" }) },
+    ]);
+    f.branch = [
+        { ...message("user", "omit synthetic"), synthetic: true },
+        message("user", "Open the project\n```omit fenced text```" + "x".repeat(200000)),
+        message("toolResult", "omit tool output"),
+        { type: "message", message: { role: "user", attribution: "agent", content: "omit agent" } },
+        message("assistant", [{ type: "text", text: "Reproduced flicker" }, { type: "thinking", text: "omit thinking" }]),
+        message("user", "\x1b[34mFix preview redraw\x1b[0m"),
+    ];
+    const finish = await f.click(1);
+    finish("<title/>");
+    await f.changed;
+    assert.deepEqual(f.runs.map(run => option(run.args, "model")), ["test/small", "test/small"]);
+    const prompt = f.runs[0].input;
+    assert.ok(!f.runs[0].args.some(arg => arg.includes("Open the project")), "the conversation is in the process list");
+    assert.ok(prompt.length < 5000, "the opening request is not capped");
+    assert.match(prompt, /<initial_request>\s*Open the project[\s\S]*<\/initial_request>/);
+    assert.match(prompt, /<recent_context>[\s\S]*Reproduced flicker[\s\S]*Fix preview redraw/);
+    assert.doesNotMatch(prompt, /omit (synthetic|fenced|tool|agent|thinking)|\x1b/);
+    assert.equal(f.runs[1].input, "Repair preview redraw");
+    assert.equal(f.title, "Repair preview redraw");
     assert.deepEqual(f.sent, []);
 });
 

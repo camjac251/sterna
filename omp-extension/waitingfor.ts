@@ -2,8 +2,8 @@
 //
 // /wait alone (or Ctrl+Alt+B outside Tern) opens the set-aside menu; FORMS below lists the rest.
 //
-// The CLI holds all the logic and state; this extension draws the row and a panel above the
-// composer, gives the agent the `waitingfor` tool, delivers queued prompts and reports turns.
+// The CLI owns wait state. This extension draws the composer row and panel, gives the agent
+// the `waitingfor` tool, delivers prompts, reports turns and handles sidebar title requests.
 // omp imports extensions from their real path, so a symlinked install finds the CLI in its repo.
 // @ts-nocheck
 
@@ -1325,6 +1325,9 @@ export default function (pi) {
 	const asked = new Map<string, { wait: string; text: string; at: number }>();
 
 	const log = (error) => pi.logger?.debug("waitingfor", { error: messageOf(error) });
+	// Loaded up front, so the heartbeat offers new titles only where they work: some omp builds lack
+	// the title modules, and a static import would disable waits there too.
+	const titles = process.env.TERN_PANE ? import("./session-title.ts").catch(log) : undefined;
 	const quietly = (task) => {
 		task().catch(log);
 	};
@@ -1408,14 +1411,25 @@ export default function (pi) {
 		if (at >= activatedAt && Date.now() - at < MENU_REQUEST_MS) void openMenu(ctx);
 	}
 
-	function answerRenameRequest(view) {
-		const request = view.rename_requests?.[sessionId];
-		if (!request || request.pid !== process.pid || String(request.pane) !== process.env.TERN_PANE) return;
+	async function answerRenameRequest(request) {
+		if (request.pid !== process.pid || String(request.pane) !== process.env.TERN_PANE) return;
 		if (!Number.isSafeInteger(request.seq) || request.seq <= renameSeq) return;
-		renameSeq = request.seq;
 		const at = Date.parse(request.at);
-		if (at >= activatedAt && Date.now() - at < MENU_REQUEST_MS && ctx.sessionManager.getSessionId() === sessionId) {
-			pi.events.emit("sterna:rename-auto", { sessionId, ctx });
+		const owner = ctx;
+		const manager = owner.sessionManager;
+		const id = sessionId;
+		if (!(at >= activatedAt && Date.now() - at < MENU_REQUEST_MS) || manager.getSessionId() !== id) return;
+		const seq = request.seq;
+		renameSeq = seq;
+		const title = manager.getSessionName?.();
+		const stillCurrent = () =>
+			ctx === owner && sessionId === id && manager.getSessionId() === id &&
+			renameSeq === seq && manager.getSessionName?.() === title;
+		try {
+			const { regenerateTitle } = await titles;
+			if (stillCurrent()) await regenerateTitle(owner, stillCurrent);
+		} catch (error) {
+			if (stillCurrent()) owner.ui.notify(`Sterna: couldn't generate a title: ${messageOf(error)}`, "error");
 		}
 	}
 
@@ -1436,7 +1450,8 @@ export default function (pi) {
 		waits = ownSession?.waits ?? [];
 		drawRow();
 		if (ownSession?.prompts_queued > 0) void claimPrompts();
-		answerRenameRequest(view);
+		const rename = view.rename_requests?.[sessionId];
+		if (rename) void answerRenameRequest(rename);
 		answerMenuRequest(view);
 	}
 
@@ -1613,14 +1628,14 @@ export default function (pi) {
 		const move = moves[0];
 		const moveArgs = move ? ["--moved-from", move.from, "--move-reason", move.reason] : [];
 		const activity = activityArgs();
-		const features = pane && pi.events?.hasListeners("sterna:rename-auto") ? "menu,activity,rename-auto" : "menu,activity";
 		// The pid tells sterna_agents.py which session this omp writes, in any terminal.
-		const beat = cli(["heartbeat", "--session", sessionId, ...(pane ? ["--pane", pane] : []), "--pid", String(process.pid), "--features", features, ...activity, ...moveArgs]).then(
-			(answer) => {
+		const args = ["heartbeat", "--session", sessionId, ...(pane ? ["--pane", pane] : []), "--pid", String(process.pid), ...activity, ...moveArgs];
+		const beat = Promise.resolve(titles)
+			.then((module) => cli([...args, "--features", module ? "menu,activity,session-title" : "menu,activity"]))
+			.then((answer) => {
 				reported = activity.join(" ");
 				return answer;
-			},
-		);
+			});
 		if (!move) return beat;
 		// Heartbeats carry the moves one at a time, each until one gets through: the CLI's re-key is idempotent.
 		return beat.then((answer) => {

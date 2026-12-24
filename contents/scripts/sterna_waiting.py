@@ -189,7 +189,7 @@ FEATURE_MENU = "menu"
 # The extension heartbeats each time a turn or omp's own work starts or ends
 # (`cmd_heartbeat`), so its last report is what runs now.
 FEATURE_ACTIVITY = "activity"
-FEATURE_RENAME_AUTO = "rename-auto"
+FEATURE_SESSION_TITLE = "session-title"
 # The set-aside items both menus show (the omp extension reads it too).
 MENU_PATH = Path(__file__).resolve().with_name("waiting_menu.json")
 MENU_TARGETS = ("session", "pane")
@@ -4532,7 +4532,7 @@ def _reported_session(state: dict, agents: Agents, pane: int, now: datetime) -> 
 
 
 def _rename_pid(state: dict, session: str) -> int | None:
-    if FEATURE_RENAME_AUTO in state["extension_features"].get(session, ()):
+    if FEATURE_SESSION_TITLE in state["extension_features"].get(session, ()):
         return state["extension_pids"].get(session)
     return None
 
@@ -5984,8 +5984,8 @@ def cmd_heartbeat(args: argparse.Namespace) -> dict:
     features = _comma_list(args.features or "")
     # Menu and process tracking remember a missing pane or pid. A title click
     # needs both from the same heartbeat, never a pair assembled from two.
-    if (args.pane is None or args.pid is None) and FEATURE_RENAME_AUTO in features:
-        features = [feature for feature in features if feature != FEATURE_RENAME_AUTO]
+    if (args.pane is None or args.pid is None) and FEATURE_SESSION_TITLE in features:
+        features = [feature for feature in features if feature != FEATURE_SESSION_TITLE]
     if (args.moved_from is None) != (args.move_reason is None):
         raise BadInput("--moved-from and --move-reason go together")
     if args.moved_from == args.session:

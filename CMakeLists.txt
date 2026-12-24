@@ -40,6 +40,7 @@ add_custom_target(package ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${package_dir}/omp-extension"
     COMMAND ${CMAKE_COMMAND} -E copy
         "${CMAKE_SOURCE_DIR}/omp-extension/waitingfor.ts"
+        "${CMAKE_SOURCE_DIR}/omp-extension/session-title.ts"
         "${package_dir}/omp-extension/"
     COMMAND ${CMAKE_COMMAND} -E rm -rf
         "${package_dir}/contents/scripts/__pycache__"

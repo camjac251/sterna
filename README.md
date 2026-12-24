@@ -298,8 +298,9 @@ On Windows:
 ### omp extension (set-aside sessions)
 
 The extension gives omp the `/wait` command and the `waitingfor` agent tool,
-draws the row above the composer and delivers wait prompts. Run the Tern
-palette command `Sterna: Install omp extension`, or from the
+draws the row above the composer and delivers wait prompts. It also regenerates
+titles from the sidebar using omp's title settings and any `TITLE_SYSTEM.md`
+override. Run the Tern palette command `Sterna: Install omp extension`, or from the
 checkout:
 
 ```sh

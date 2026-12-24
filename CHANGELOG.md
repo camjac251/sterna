@@ -13,7 +13,7 @@
 - Dock the sidebar on either side and drag its inner edge or the divider above Agents.
 - The sidebar slides in from either side with no background by default.
 - Sidebar icons fade in and out on hover, while the close icon stays visible.
-- Click the sparkle icon after an omp title to regenerate it, or the sliders for sidebar settings.
+- Sterna's omp extension regenerates session titles from the sidebar with your omp title settings.
 - Hover over an agent to read its session recap.
 - Open Usage, Agents, Waiting or History in the full dashboard from the sidebar footer.
 - Session cards and the Waiting tab ask for confirmation before stopping waits.

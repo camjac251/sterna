@@ -25,7 +25,7 @@ class ExtensionUiProperties(unittest.TestCase):
                        PI_CODING_AGENT_DIR="", TERN_PANE="",
                        EXTENSION=str(ROOT / "omp-extension/waitingfor.ts"))
             result = subprocess.run(
-                ["bun", "test", "--preload", str(ROOT / "tests/omp_host_stub.mjs"),
+                ["bun", "test", "--no-install", "--preload", str(ROOT / "tests/omp_host_stub.mjs"),
                  str(ROOT / "tests/props_extension_ui.mjs")], env=env,
                 capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
