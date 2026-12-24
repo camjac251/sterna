@@ -1792,6 +1792,15 @@ local function publishActions(actions: any)
 	end
 end
 
+-- Whether a window on this machine leads: it holds a lease (window.luau
+-- `leading`). A lease runs LEASE_S on os.clock(); one further out is from before
+-- a reboot (or a wall-clock lease of an older build) and counts as none.
+store.windowLeads = function(): boolean
+	local lease = tern.kv.get("waitingLeader")
+	local left = if type(lease) == "table" and type(lease.expires) == "number" then lease.expires - os.clock() else 0
+	return left > 0 and left <= store.LEASE_S
+end
+
 -- One `tick` at a time; a request during one runs right after it.
 local function waitingTick()
 	if not store.daemonKnown then
@@ -1803,14 +1812,10 @@ local function waitingTick()
 	end
 	store.waitingTicking = true
 	store.waitingAgain = false
-	-- A leader window holds a lease (window.luau `leading`): only then can a
-	-- resume be carried out, so only then does the CLI count down to giving one
-	-- up. A lease runs LEASE_S on os.clock(); one further out is from before a
-	-- reboot (or a wall-clock lease of an older build) and counts as none.
-	local lease = tern.kv.get("waitingLeader")
-	local left = if type(lease) == "table" and type(lease.expires) == "number" then lease.expires - os.clock() else 0
+	-- Only a leader window can carry out a resume, so only then does the CLI
+	-- count down to giving one up.
 	local args = { "tick" }
-	if left > 0 and left <= store.LEASE_S then
+	if store.windowLeads() then
 		table.insert(args, "--window")
 	end
 	if store.daemonId then
@@ -4134,7 +4139,12 @@ local function waitingRequest(b: Block, request: { [string]: any })
 	request.seq = tern.now()
 	request.at = os.time()
 	tern.kv.set("waitingRequest", request)
-	b.cx:open("sterna://request")
+	if store.windowLeads() then
+		b.cx:open("sterna://request")
+	else
+		-- No window half here to claim the link: Tern would hand it to the system of the machine the window is on.
+		b.cx:toast("info", "Sterna: not available from this window", "Use a Tern window on the machine Sterna runs on.")
+	end
 end
 
 -- Switching to a session closes the dashboard, like picking from a popup.

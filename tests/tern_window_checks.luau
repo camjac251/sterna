@@ -251,6 +251,40 @@ do (function()
 		assert(#here.colored == 1 and here.colored[1].color == "yellow", "the local tab is colored")
 	end)
 
+	check("links: a window on a remote host opens that host's dashboard, and no local card or request", function()
+		fresh()
+		local function click(cx: any, url: string)
+			cx.opened, cx.focused = {}, {}
+			cx.layout.snapshot = function()
+				return {}
+			end
+			cx.layout.focus = function(_, pane: number)
+				table.insert(cx.focused, pane)
+			end
+			function cx.new_block(_, kind: string, args: { string })
+				table.insert(cx.opened, kind .. " " .. table.concat(args, " "))
+				return 8
+			end
+			return fake.handlers.link({ url = url, pane = 5, mods = {} }, cx)
+		end
+		local remote = fakeCx("w1", "remote", { { pane = 5, tab = 1 } })
+		assert(click(remote, "sterna://card/s1").handled)
+		assert(remote.opened[1] == "sterna.dashboard waiting", "opened " .. tern.json.encode(remote.opened))
+		assert(#fake.runsOf("sterna_waiting.py") == 0, "read a card of this machine")
+		opened = nil
+
+		local shown = fakeCx("w1", "remote", { { pane = 5, tab = 1 }, { pane = 7, tab = 1, block = "sterna.dashboard" } })
+		assert(click(shown, "sterna://card/s1").handled)
+		assert(#shown.opened == 0 and shown.focused[1] == 7, "opened a second dashboard")
+
+		fake.kv.waitingRequest = { op = "open", pane = 7, target = 5, seq = 1, at = os.time() }
+		assert(click(shown, "sterna://request").handled)
+		assert(fake.kv.waitingRequestTaken == nil, "took this machine's request")
+		assert(#shown.toasts == 1, "says why nothing happens")
+
+		assert(click(remote, "https://example.com") == nil, "claimed a web link")
+	end)
+
 	check("runActions: a resume an unnamed omp blocks reserves again, then fails", function()
 		fresh()
 		fake.kv.waitingActions = tern.json.array({ { id = "r1", type = "resume", session = "s1", cwd = "/w", command = "omp --resume s1" } })

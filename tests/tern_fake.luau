@@ -188,6 +188,11 @@ do
 		on = function(name: string, fn: any)
 			fake.handlers[name] = fn
 		end,
+		route = {
+			link = function(fn: any)
+				fake.handlers.link = fn
+			end,
+		},
 		process = {
 			run = function(argv: { string }, _opts: any, cb: any)
 				table.insert(fake.runs, { argv = argv, cb = cb })

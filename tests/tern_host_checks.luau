@@ -237,6 +237,27 @@ do (function()
 		assert(tern.json.encode(request.waits) == '[{"id":"a"},{"id":"b"}]')
 	end)
 
+	check("dashboard buttons open the request link only with a window on this machine", function()
+		fresh("d1")
+		local function stop(): any
+			local b = fakeBlock()
+			b.cx.links = {}
+			function b.cx.open(_, url: string)
+				table.insert(b.cx.links, url)
+			end
+			waitingAct(b, "wait_stop", { session_id = "s", waits = { { id = "a" } } })
+			assert(fake.kv.waitingRequest.op == "stop", "a window's poll can still take it up")
+			return b.cx
+		end
+		local away = stop()
+		assert(#away.links == 0 and #away.toasts == 1, "handed the link to the system")
+		fake.kv.waitingLeader = { key = "w", expires = os.clock() + 10 }
+		local here = stop()
+		assert(here.links[1] == "sterna://request" and #here.toasts == 0)
+		fake.kv.waitingLeader = { key = "w", expires = os.clock() - 1 }
+		assert(#stop().links == 0, "a closed window's lease counts as none")
+	end)
+
 	check("job_finished: a failed send is dropped once no wait watches the pane", function()
 		fresh("d1")
 		fake.panes = { { pane = 7 } }

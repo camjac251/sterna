@@ -2836,6 +2836,10 @@ end
 -- one way it can reach this half without waiting for the poll.
 tern.route.link(function(link: LinkRequest, cx: WindowCx): RouteDecision?
 	if link.url == "sterna://request" then
+		if not onLocalHost(cx) then
+			cx:toast("info", "Sterna: not available from this window", "Use a Tern window on the machine Sterna runs on.")
+			return { handled = true }
+		end
 		local ok, err = pcall(waitingRequest, cx)
 		if not ok then
 			tern.log.error("sterna:", err)
@@ -2847,6 +2851,16 @@ tern.route.link(function(link: LinkRequest, cx: WindowCx): RouteDecision?
 		or string.match(link.url, "^codexbar%-agentview://card/([^/?#]+)/?$")
 	if not id then
 		return nil
+	end
+	if not onLocalHost(cx) then
+		-- The card CLI reads this machine's sessions; that host's dashboard reads its own.
+		local info = dashboard(cx)
+		if info then
+			cx.layout:focus(info.pane)
+		else
+			openDashboard(cx, { "waiting" })
+		end
+		return { handled = true }
 	end
 	toggleCardOn(cx, link.pane, id)
 	return { handled = true }

@@ -285,8 +285,9 @@ do (function()
 		assert(#runs("resume") == 1, "cooldown ended early")
 		mono += 1; waitingOpen(b, row); assert(#runs("resume") == 2, "cooldown never ended")
 		fake.kv.waitingRequest = nil
+		local toasts = #b.cx.toasts
 		waitingRequest(b, { op = "open", target = r(1, 1000) })
-		assert(fake.kv.waitingRequest == nil and #b.cx.toasts == 1, "opening a vanished pane stole focus")
+		assert(fake.kv.waitingRequest == nil and #b.cx.toasts == toasts + 1, "opening a vanished pane stole focus")
 	end)
 
 	prop("filter spaces and clear preserve the chosen session [a9a4e0e,bc8958f,8c6c835]", function(r)
