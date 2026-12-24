@@ -55,6 +55,9 @@ def isolated():
                "XDG_DATA_HOME": str(home / "data"), "XDG_CACHE_HOME": str(home / "cache"),
                "CODEX_HOME": str(home / "codex"), "CLAUDE_CONFIG_DIR": str(home / ".claude"),
                "OMP_CONFIG_DIR": str(home / ".omp"), "PI_CONFIG_DIR": ".omp"}
+        if agents.state_paths.WINDOWS:
+            # A child Python can't load Winsock, which asyncio needs, without it.
+            env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         stack.enter_context(mock.patch.dict(os.environ, env, clear=True))
         stack.enter_context(mock.patch.object(Path, "home", return_value=home))
         stack.enter_context(mock.patch.object(companions, "DATA_DIR", home / "data"))
@@ -90,6 +93,14 @@ def processes(table, *, files=None, cwd="/work", start=START, environment=None):
         ):
             stack.enter_context(mock.patch.object(agents, name, side_effect=effect))
         yield
+
+
+def in_terminal(*pids):
+    """Pid 10 as the terminal the agents run in, and their environment. Windows
+    lists only sessions in a Tern pane."""
+    if agents.state_paths.WINDOWS:
+        return {10: ["tern"]}, {(pid, "TERN_PANE"): str(pid) for pid in pids}
+    return {10: ["kitty"]}, {}
 
 
 def session(path, sid, *, title="", turns=(), parent="", stamp=START):
@@ -628,8 +639,9 @@ class BoundaryProperties(unittest.TestCase):
             folder = home / ".omp/agent/sessions/--work--"
             path = session(folder / f"2026-11-20T12-00-00-000Z_{suffix}.jsonl", suffix,
                            turns=[message("user", "private prompt")])
-            table = {10: ["kitty"], guessed_pid: ["omp", "--session-dir", str(folder)], exact_pid: ["omp"]}
-            with processes(table, files={exact_pid: [str(path)]}), mock.patch.object(
+            terminal, environment = in_terminal(guessed_pid, exact_pid)
+            table = {**terminal, guessed_pid: ["omp", "--session-dir", str(folder)], exact_pid: ["omp"]}
+            with processes(table, files={exact_pid: [str(path)]}, environment=environment), mock.patch.object(
                 agents, "_ppid_of", side_effect=lambda pid: 0 if pid == 10 else 10
             ):
                 records = {row["pid"]: row for row in agents._build_records()}
@@ -977,7 +989,8 @@ class RemainingCoreProperties(unittest.TestCase):
                         return Meter(source)
                     return source
                 return opened
-            with processes({10: ["kitty"], 42: ["claude"]}), mock.patch.object(
+            terminal, environment = in_terminal(42)
+            with processes({**terminal, 42: ["claude"]}, environment=environment), mock.patch.object(
                 agents, "_ppid_of", side_effect=lambda pid: 0 if pid == 10 else 10
             ), mock.patch.object(builtins, "open", side_effect=metered(builtin_open)), mock.patch.object(
                 io, "open", side_effect=metered(io_open)

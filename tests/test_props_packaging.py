@@ -13,6 +13,7 @@ from hypothesis import example, settings
 from props import fixes, given, st
 
 
+@unittest.skipUnless(sys.platform == "linux", "the Plasma package belongs to Linux")
 class PackagedExtensionProperties(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -58,14 +59,8 @@ class PackagedExtensionProperties(unittest.TestCase):
                                         cwd=home, env=environment, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 link = home / "omp/agent/extensions/sterna-waitingfor.ts"
-                if sys.platform == "win32":
-                    # Loader file on Windows; the shipped source must still be
-                    # the copy beside this installer, not the source checkout.
-                    self.assertIn((relocated / "omp-extension/waitingfor.ts").as_uri(), link.read_text(encoding="utf-8"))
-                    extension = relocated / "omp-extension/waitingfor.ts"
-                else:
-                    extension = link.resolve(strict=True)
-                    self.assertTrue(extension.is_relative_to(relocated))
+                extension = link.resolve(strict=True)
+                self.assertTrue(extension.is_relative_to(relocated))
                 menu = subprocess.run([sys.executable, str(extension.parent.parent / "contents/scripts/sterna_waiting.py"), "menu"],
                                       cwd=home, env=environment, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
                 self.assertEqual(menu.returncode, 0, menu.stdout + menu.stderr)

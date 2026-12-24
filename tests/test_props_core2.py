@@ -33,6 +33,11 @@ SID = st.uuids().map(str)
 NAME = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 _-é", min_size=1, max_size=18).filter(lambda value: bool(value.strip()))
 
 
+def folder_name(name: str) -> str:
+    """`name` as a folder can end on this platform: Windows drops trailing spaces."""
+    return name.rstrip() if os.name == "nt" else name
+
+
 @contextlib.contextmanager
 def usage():
     # unittest's setUp is not run between Hypothesis examples. Each example owns
@@ -691,7 +696,7 @@ class StateAndIntegrationProperties(unittest.TestCase):
                 config = config.swapcase()
             with mock.patch.object(Path, "home", return_value=home), mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
                 files = fetch._claude_account_files(config)
-            self.assertIn(str(home / ".claude.json"), files)
+            self.assertIn(home / ".claude.json", [Path(path) for path in files])
 
     @unittest.skipUnless(sys.platform == "linux", "Plasma installation belongs to Linux")
     @fixes("e2ed26e", "56629a8")
@@ -808,11 +813,11 @@ class CommandAndPathProperties(unittest.TestCase):
     def test_extension_status_names_the_resolved_destination_through_real_aliases(self, name, alias_name):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            physical = home / ("physical-" + name)
+            physical = home / ("physical-" + folder_name(name))
             source = physical / "omp-extension/waitingfor.ts"
             source.parent.mkdir(parents=True)
             source.write_text("export default () => {};\n")
-            alias = home / ("alias-" + alias_name)
+            alias = home / ("alias-" + folder_name(alias_name))
             state._link_directory(alias, physical)
             with installer(home) as module:
                 link = module._omp_extension_link()
@@ -833,7 +838,7 @@ class CommandAndPathProperties(unittest.TestCase):
         update = update_tests.update
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            checkout = home / ("checkout-" + name)
+            checkout = home / ("checkout-" + folder_name(name))
             checkout.mkdir()
             alias = home / (" " + alias_name + "-alias")
             state._link_directory(alias, checkout)
