@@ -2,23 +2,29 @@
 
 ## Unreleased
 
+### New: session sidebar
+
+**Press `Ctrl+Alt+E` in Tern to see and switch between your coding agents beside the terminal.**
+
+- Agents are grouped by project, with the latest interaction first.
+- Hover over an agent to read its session recap, and click it to jump to its pane.
+- The upper half follows the focused pane with its Git branch, recap, links and waits.
+- Set a session aside or stop a wait from the sidebar, without blocking the terminal.
+- Regenerate an omp session's title from the sidebar with your omp title settings.
+- Open Usage, Agents, Waiting or History in the full dashboard from the footer.
+- Dock the sidebar on either side and drag its inner edge or the divider above Agents.
+- The sidebar slides in from either side with no background by default.
+- Sidebar icons fade in and out on hover, while the close icon stays visible.
+- Known agents show as soon as the sidebar opens, without waiting for a refresh.
+
 ### Breaking
 
 - The dashboard's Usage tab opens with `Ctrl+Alt+P`, as Tern 0.9.52 takes `Ctrl+Alt+U`.
 - Update Tern to 1.0.3 or later before you update Sterna.
 
 ### Features
-- The session sidebar follows the focused pane and its Git branch.
-- The sidebar lists projects and their agents by last interaction, newest first.
-- `Ctrl+Alt+E` opens and closes the session sidebar.
-- Dock the sidebar on either side and drag its inner edge or the divider above Agents.
-- The sidebar slides in from either side with no background by default.
-- Sidebar icons fade in and out on hover, while the close icon stays visible.
-- Sterna's omp extension regenerates session titles from the sidebar with your omp title settings.
-- Hover over an agent to read its session recap.
-- Open Usage, Agents, Waiting or History in the full dashboard from the sidebar footer.
-- Session cards and the Waiting tab ask for confirmation before stopping waits.
 
+- Session cards and the Waiting tab ask for confirmation before stopping waits.
 - The session card lists shared links and shows the title and state of each GitHub issue.
 - Opening a session card writes a fresh recap when omp's is missing or out of date.
 - An open session card writes a new recap after three more prompts, once the agent is idle.
@@ -30,9 +36,7 @@
 
 - Searching agents and session history is faster in Plasma and Tern.
 - Usage charts load faster from saved readings.
-- The sidebar shows known agents as soon as it opens, without waiting for a refresh.
 - New omp sessions show their title and first recap without a tab switch.
-- Stop wait asks for confirmation in the sidebar header without blocking the terminal.
 - Update commands work when the checkout path ends in a space.
 - An Agents search that matches a folder shows it from your home, as `~/…`.
 - omp shows each set-aside tool call and its result as one readable line.
