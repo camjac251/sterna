@@ -329,6 +329,11 @@ do (function()
 		assert(not recordMatches(onlyTools, q) and filterSnippet(onlyTools, q) == nil, "tools-only text matched")
 		onlyTools.recent[2] = { role = "assistant", text = q }
 		assert(recordMatches(onlyTools, q) and filterSnippet(onlyTools, q) ~= nil, "actual conversation lost")
+		local folder = { windowTitle = "ordinary", cwd = "/home/test/code/project" .. r(1, 9999) }
+		for _, path in { folder.cwd, (folder.cwd:gsub("^/home/test", "~")) } do
+			local found = filterSnippet(folder, path)
+			assert(recordMatches(folder, path) and found and text(found[1].spans):find(path, 1, true), "folder not found by " .. path)
+		end
 	end)
 
 	prop("conversation matches occupy a separate visible line for long rows [d26cdc1]", function(r)

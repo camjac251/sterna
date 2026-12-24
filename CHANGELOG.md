@@ -28,11 +28,13 @@
 
 ### Fixes
 
+- Searching agents and session history is faster in Plasma and Tern.
 - Usage charts load faster from saved readings.
 - The sidebar shows known agents as soon as it opens, without waiting for a refresh.
 - New omp sessions show their title and first recap without a tab switch.
 - Stop wait asks for confirmation in the sidebar header without blocking the terminal.
 - Update commands work when the checkout path ends in a space.
+- An Agents search that matches a folder shows it from your home, as `~/…`.
 - omp shows each set-aside tool call and its result as one readable line.
 - Tern tints working, blocked and waiting rows again, and the session card's outcome banner.
 - The agent list keeps updating after the dashboard closes.

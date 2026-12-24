@@ -416,10 +416,12 @@ ColumnLayout {
             }
 
             AgentsSection.SnippetPanel {
-                snippets: history.agentsView.filterSnippets(closedRow.modelData,
-                    history.agentsView.shownFields([
-                        [history.agentsView.labelField(closedRow.modelData), closedTitle],
-                        ["model", closedModel]]))
+                snippets: closedRow.visible && history.agentsView.filterWords.length
+                    ? history.agentsView.filterSnippets(closedRow.modelData,
+                        history.agentsView.shownFields([
+                            [history.agentsView.labelField(closedRow.modelData), closedTitle],
+                            ["model", closedModel]]))
+                    : []
             }
 
             // Peek panel, styled like the Agents peek: folder and host,

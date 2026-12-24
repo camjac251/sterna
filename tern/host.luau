@@ -468,6 +468,7 @@ local store = {
 	end,
 	agents = nil :: any,
 	agentsRaw = "",
+	historyMemo = nil :: any, -- ended sessions in one agents snapshot, plus the last History filter
 	-- History's searches of every saved session (`search_all`), by the filter they ran for.
 	diskSearches = {} :: { [string]: { running: boolean, rows: { any }, searched: number, more: boolean, error: string? } },
 	scanning = false,
@@ -1413,28 +1414,32 @@ local function liveAgents(): { any }
 	return list
 end
 
--- Ended sessions to list: restart rows, then exits newest first, `historyLimit`
--- of them unless `all` (a filter searches every exit the helper keeps).
-local function historyRecords(all: boolean?): { any }
+-- readAgents replaces the whole snapshot. The summary and tab badges only
+-- need counts; leave sorting and searching to the History tab.
+local function historyIndex(): any
 	local data = store.agents
 	local includeNonTern = setting("includeNonTern")
+	local memo = store.historyMemo
+	if memo and memo.data == data and memo.includeNonTern == includeNonTern then
+		return memo
+	end
 	local live: { [string]: boolean } = {}
 	for _, a in (if type(data) == "table" then val(data.agents) else nil) or {} do
 		live[recordKey(a)] = true
 	end
-	local rows, exited = {}, {}
+	local reboot, exited = {}, {}
 	for _, r in (if type(data) == "table" then val(data.history) else nil) or {} do
-		if not live[recordKey(r)] and (includeNonTern or r.host == "tern") then
-			table.insert(if r.closedBy == "reboot" then rows else exited, r)
+		if (includeNonTern or r.host == "tern") and not live[recordKey(r)] then
+			table.insert(if r.closedBy == "reboot" then reboot else exited, r)
 		end
 	end
-	table.sort(exited, function(a, b)
-		return (tonumber(val(a.lastSeenAt)) or 0) > (tonumber(val(b.lastSeenAt)) or 0)
-	end)
-	for i = 1, if all then #exited else math.min(#exited, setting("historyLimit")) do
-		table.insert(rows, exited[i])
-	end
-	return rows
+	store.historyMemo = { data = data, includeNonTern = includeNonTern, reboot = reboot, exited = exited }
+	return store.historyMemo
+end
+
+function store:historyCounts(): (number, number)
+	local index = historyIndex()
+	return #index.reboot, math.min(#index.exited, setting("historyLimit"))
 end
 
 local function waitingList(field: string): { any }
@@ -1617,12 +1622,7 @@ local function publishSummary()
 		local s = str(a.state)
 		counts[s] = (counts[s] or 0) + 1
 	end
-	local restore = 0
-	for _, r in historyRecords() do
-		if r.closedBy == "reboot" then
-			restore += 1
-		end
-	end
+	local restore = #historyIndex().reboot
 	local line = nil
 	if store.waiting then
 		local now = os.time()
@@ -1694,7 +1694,7 @@ local function scanAgents()
 	end
 	store.scanning = true
 	renderAll()
-	-- The helper keeps 1000 exits; historyRecords shows the setting's share.
+	-- The helper keeps 1000 exits; the History tab shows the setting's share.
 	python("sterna_agents.py", { "--once" }, 30000, function(res)
 		store.scanning = false
 		if res.status ~= 0 then
@@ -2568,7 +2568,7 @@ end
 -- Matched byte positions of lowercase `word` in `text`, or nil; `initials` allows the
 -- consecutive-word-prefix form.
 local function matchPositions(text: string, word: string, initials: boolean): { number }?
-	if text == "" or word == "" then
+	if #word > #text or word == "" then
 		return nil
 	end
 	local hay = string.lower(text)
@@ -2580,8 +2580,22 @@ local function matchPositions(text: string, word: string, initials: boolean): { 
 		end
 		return run
 	end
-	if not initials then
+	if not initials or #word == 1 then
 		return nil
+	end
+	-- A prefix match must begin with the same byte, at a word boundary.
+	local first = string.sub(word, 1, 1)
+	local start = string.find(hay, first, 1, true)
+	if not start then
+		return nil
+	end
+	local last = start
+	for j = 2, #word do
+		local pos = string.find(hay, string.sub(word, j, j), last + 1, true)
+		if not pos then
+			return nil
+		end
+		last = pos
 	end
 	-- Each matched byte continues the run, or starts the word right after it; a word skipped in between
 	-- breaks the match. Failed (start, word index) states are memoized.
@@ -2606,13 +2620,15 @@ local function matchPositions(text: string, word: string, initials: boolean): { 
 			return nil
 		end
 		if j == 1 then
-			for k = 1, #hay do
+			local k = start
+			while k do
 				if wordStart(text, k) then
 					local found = try(k)
 					if found then
 						return found
 					end
 				end
+				k = string.find(hay, first, k + 1, true)
 			end
 		else
 			local found = try(from)
@@ -2707,6 +2723,9 @@ local FIELDS = {
 }
 
 local function fieldText(r: any, name: string): string
+	if name == "cwd" then
+		return oneLine(shortPath(r.cwd))
+	end
 	return oneLine(if name == "model" then modelName(r.model) else r[name])
 end
 
@@ -2784,6 +2803,7 @@ local function recordMatches(r: any, q: string): boolean
 	for _, f in FIELDS do
 		table.insert(fields, fieldText(r, f.name))
 	end
+	table.insert(fields, oneLine(r.cwd)) -- a pasted absolute path finds its folder too
 	local turns: { string } = {}
 	for _, t in val(r.recent) or {} do
 		if t.kind ~= "tools" then
@@ -2854,6 +2874,10 @@ local function filterSnippet(r: any, q: string): { SnippetPart }?
 	for _, f in FIELDS do
 		local text = fieldText(r, f.name)
 		local found = hits(text, words, true)
+		if not found and f.name == "cwd" then
+			text = oneLine(r.cwd)
+			found = hits(text, words, true)
+		end
 		if found then
 			for _, h in found do
 				seen[h.word] = true
@@ -3110,10 +3134,32 @@ end
 -- Ended sessions that are not live again, matching `q`: restart rows by desktop, then exits newest first,
 -- then the sessions History doesn't keep that `searchAll` found for `q`.
 local function historyRows(q: string): ({ any }, { any }, { any })
+	local index = historyIndex()
+	local limit = if q == "" then math.min(#index.exited, setting("historyLimit")) else #index.exited
+	local search = if q ~= "" then store.diskSearches[q] else nil
+	-- The search object survives completion, but its rows are replaced.
+	local found = if search then search.rows else nil
+	local memo = index.filter
+	if memo and memo.q == q and memo.limit == limit and memo.found == found then
+		return memo.reboot, memo.exited, memo.older
+	end
+	if limit < #index.exited and not index.sorted then
+		-- Cut off by timestamp before applying the display tie-breaker.
+		table.sort(index.exited, function(a, b)
+			return (tonumber(val(a.lastSeenAt)) or 0) > (tonumber(val(b.lastSeenAt)) or 0)
+		end)
+		index.sorted = true
+	end
 	local reboot, exited = {}, {}
-	for _, r in historyRecords(q ~= "") do
+	for _, r in index.reboot do
 		if recordMatches(r, q) then
-			table.insert(if r.closedBy == "reboot" then reboot else exited, r)
+			table.insert(reboot, r)
+		end
+	end
+	for i = 1, limit do
+		local r = index.exited[i]
+		if recordMatches(r, q) then
+			table.insert(exited, r)
 		end
 	end
 	local function newest(a, b)
@@ -3137,8 +3183,7 @@ local function historyRows(q: string): ({ any }, { any }, { any })
 	table.sort(exited, newest)
 	-- What a scan listed since the search ran shows once, in its own place.
 	local older = {}
-	local s = if q ~= "" then store.diskSearches[q] else nil
-	if s and #s.rows > 0 then
+	if found and #found > 0 then
 		local listed: { [string]: boolean } = {}
 		local data = store.agents
 		for _, field in { "agents", "history" } do
@@ -3146,12 +3191,13 @@ local function historyRows(q: string): ({ any }, { any }, { any })
 				listed[recordKey(r)] = true
 			end
 		end
-		for _, r in s.rows do
+		for _, r in found do
 			if not listed[recordKey(r)] then
 				table.insert(older, r)
 			end
 		end
 	end
+	index.filter = { q = q, limit = limit, found = found, reboot = reboot, exited = exited, older = older }
 	return reboot, exited, older
 end
 
@@ -3916,10 +3962,6 @@ local function dockView(b: Block, now: number): Node
 			table.insert(hints, n)
 		end
 	else
-		local c = { working = 0, blocked = 0, idle = 0, untracked = 0 }
-		for _, a in liveAgents() do
-			c[str(a.state)] = (c[str(a.state)] or 0) + 1
-		end
 		if b.tab == "waiting" then
 			local w = waitingCounts()
 			local onMe = tonumber(val(w.on_me)) or 0
@@ -3929,6 +3971,11 @@ local function dockView(b: Block, now: number): Node
 			table.insert(segs, seg("someone", (tonumber(val(w.on_someone)) or 0) .. " on something", { icon = "users", tone = "muted", priority = 3 }))
 			table.insert(segs, seg("my_time", (tonumber(val(w.on_my_time)) or 0) .. " when I have time", { icon = "clock", tone = "muted", priority = 2 }))
 		elseif b.tab == "agents" then
+			local c = { working = 0, blocked = 0, idle = 0, untracked = 0 }
+			for _, a in liveAgents() do
+				local state = str(a.state)
+				c[state] = (c[state] or 0) + 1
+			end
 			table.insert(segs, seg("working", c.working .. " working", { icon = "activity", tone = if c.working > 0 then "success" else "muted", priority = 4 }))
 			table.insert(segs, seg("blocked", c.blocked .. " blocked", { icon = "warn", tone = if c.blocked > 0 then "error" else "muted", priority = 5 }))
 			table.insert(segs, seg("idle", c.idle .. " idle", { icon = "pause", tone = "muted", priority = 2 }))
@@ -3936,9 +3983,9 @@ local function dockView(b: Block, now: number): Node
 				table.insert(segs, seg("untracked", c.untracked .. " untracked", { icon = "help", tone = "info", priority = 1 }))
 			end
 		else
-			local reboot, exited = historyRows("")
-			table.insert(segs, seg("reboot", #reboot .. " to restore", { icon = "repeat", tone = if #reboot > 0 then "warning" else "muted", priority = 3 }))
-			table.insert(segs, seg("exited", #exited .. " recently closed", { icon = "history", tone = "muted", priority = 2 }))
+			local reboot, exited = store:historyCounts()
+			table.insert(segs, seg("reboot", reboot .. " to restore", { icon = "repeat", tone = if reboot > 0 then "warning" else "muted", priority = 3 }))
+			table.insert(segs, seg("exited", exited .. " recently closed", { icon = "history", tone = "muted", priority = 2 }))
 		end
 		if store.scanning then
 			table.insert(segs, seg("scan", "Scanning", { side = "right", priority = 1 }, { ui.node("spinner", { style = "dots" }) }))

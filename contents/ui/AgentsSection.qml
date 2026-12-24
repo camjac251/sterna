@@ -127,23 +127,30 @@ ColumnLayout {
 
     function _fieldText(record, name) {
         var value = name === "model" ? _modelName(record.model) : record[name]
-        return String(value || "").replace(/\s+/g, " ")
+        return String(value || "")
     }
 
-    // The recent prose turns, whitespace collapsed. Tool-call summaries are
-    // tool names, not conversation, so a filter never matches them.
-    function _textTurns(record) {
-        return (record.recent || []).filter(function(t) { return t.kind !== "tools" })
-            .map(function(t) {
-                return { user: t.role === "user", text: String(t.text || "").replace(/\s+/g, " ") }
-            })
+    // Tool-call summaries are not conversation. Only snippets need styled turns.
+    function _textTurns(record, snippets) {
+        var turns = []
+        var recent = record.recent || []
+        for (var i = 0; i < recent.length; i++) {
+            var t = recent[i]
+            if (t.kind === "tools") continue
+            var text = String(t.text || "")
+            turns.push(snippets ? { user: t.role === "user", text: text.replace(/\s+/g, " ") } : text)
+        }
+        return turns
     }
 
     function recordMatches(a) {
         if (!filterWords.length) return true
         if (!a) return false
-        return Filter.matchesAll(_fields.map(function(f) { return _fieldText(a, f.name) }),
-            _textTurns(a).map(function(t) { return t.text }), filterWords)
+        // A query word contains no whitespace. Collapsing whitespace changes
+        // neither substring hits nor word boundaries; do it only for display.
+        var fields = []
+        for (var f = 0; f < _fields.length; f++) fields.push(_fieldText(a, _fields[f].name))
+        return Filter.matchesAll(fields, _textTurns(a, false), filterWords)
     }
 
     // A visible label: StyledText with the filter matches highlighted while
@@ -195,9 +202,9 @@ ColumnLayout {
     function filterSnippets(record, shown) {
         if (!filterWords.length || !record) return []
         return Filter.snippets(_fields.map(function(f) {
-            return { name: f.name, label: f.label, text: _fieldText(record, f.name),
+            return { name: f.name, label: f.label, text: _fieldText(record, f.name).replace(/\s+/g, " "),
                 shown: shown.indexOf(f.name) !== -1 }
-        }), _textTurns(record), filterWords)
+        }), _textTurns(record, true), filterWords)
     }
 
     // Model family for display and filtering: provider path and the
@@ -493,9 +500,10 @@ ColumnLayout {
             readonly property bool peekOpen: sessionKey !== ""
                 && sessionKey === agents.peekKey
 
-            readonly property var filterSnippets: agents.filterSnippets(record,
-                agents.shownFields([[agents.labelField(record), taskText],
-                    ["model", modelText]]))
+            readonly property var filterSnippets: visible && agents.filterWords.length
+                ? agents.filterSnippets(record, agents.shownFields([
+                    [agents.labelField(record), taskText], ["model", modelText]]))
+                : []
 
             // Row + optional peek panel stacked. The panel grows inside the
             // popup's ScrollView when open; only one row peeks at a time

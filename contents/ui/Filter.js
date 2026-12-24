@@ -56,7 +56,16 @@ function positions(text, word, initials) {
         for (var r = 0; r < word.length; r++) run.push(at + r)
         return run
     }
-    if (!initials) return null
+    if (!initials || word.length === 1) return null
+    // Even an initials match needs every character in order. Reject misses
+    // before walking word boundaries (including Unicode case checks).
+    var first = hay.indexOf(word[0])
+    if (first === -1) return null
+    var last = first
+    for (var i = 1; i < word.length; i++) {
+        last = hay.indexOf(word[i], last + 1)
+        if (last === -1) return null
+    }
     function nextWord(from) {
         for (var k = from; k < text.length; k++) if (wordStart(text, k)) return k
         return -1
@@ -69,24 +78,24 @@ function positions(text, word, initials) {
         if (j === word.length) return []
         var key = from + ":" + j
         if (failed[key]) return null
-        var candidates = []
-        if (j === 0) {
-            for (var k = 0; k < hay.length; k++) if (wordStart(text, k)) candidates.push(k)
-        } else {
-            candidates.push(from)
-            var next = nextWord(from)
-            if (next > from) candidates.push(next)
+        if (hay[from] === word[j]) {
+            var rest = walk(from + 1, j + 1)
+            if (rest) return [from].concat(rest)
         }
-        for (var c = 0; c < candidates.length; c++) {
-            var k2 = candidates[c]
-            if (k2 >= hay.length || hay[k2] !== word[j]) continue
-            var rest = walk(k2 + 1, j + 1)
-            if (rest) return [k2].concat(rest)
+        var next = nextWord(from)
+        if (next > from && hay[next] === word[j]) {
+            var suffix = walk(next + 1, j + 1)
+            if (suffix) return [next].concat(suffix)
         }
         failed[key] = true
         return null
     }
-    return walk(0, 0)
+    for (var k = first; k !== -1; k = hay.indexOf(word[0], k + 1)) {
+        if (!wordStart(text, k)) continue
+        var tail = walk(k + 1, 1)
+        if (tail) return [k].concat(tail)
+    }
+    return null
 }
 
 // The words that match text, each with its positions, or null for none.
@@ -108,11 +117,14 @@ function flat(found) {
 
 // Whether every word matches one of `fields` (strings) or `turns` (strings).
 function matchesAll(fields, turns, ws) {
-    var low = turns.map(lower)
+    var low = []
     for (var i = 0; i < ws.length; i++) {
         var ok = false
         for (var f = 0; !ok && f < fields.length; f++) ok = positions(fields[f], ws[i], true) !== null
-        for (var t = 0; !ok && t < low.length; t++) ok = low[t].indexOf(ws[i]) !== -1
+        for (var t = 0; !ok && t < turns.length; t++) {
+            if (t === low.length) low.push(lower(turns[t]))
+            ok = low[t].indexOf(ws[i]) !== -1
+        }
         if (!ok) return false
     }
     return true
@@ -124,6 +136,7 @@ function escape(s) {
 
 // StyledText for text[start, end) with the positions highlighted.
 function styled(text, positions, start, end) {
+    if (!positions.length) return escape(text.slice(start, end))
     var hit = {}
     for (var i = 0; i < positions.length; i++) hit[positions[i]] = true
     var out = ""
