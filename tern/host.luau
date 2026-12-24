@@ -4053,15 +4053,17 @@ local function dockView(b: Block, now: number): Node
 end
 
 local function tabsNode(b: Block): Node
-	local reboot, exited = historyRows("")
+	local reboot, exited = store:historyCounts()
 	local onMe = tonumber(val(waitingCounts().on_me)) or 0
-	local counts = { agents = #liveAgents(), waiting = onMe, history = #reboot + #exited }
+	local counts = { agents = #liveAgents(), waiting = onMe, history = reboot + exited }
 	local items = {}
 	for _, id in store.tabs() do
 		local item: { [string]: any } = { id = id, label = TAB_NAMES[id] }
 		if counts[id] then
-			local alert = (id == "history" and #reboot > 0) or (id == "waiting" and onMe > 0)
-			table.insert(label, ui.span(" " .. counts[id], if alert then "warning" else "muted"))
+			item.badge = tostring(counts[id])
+			if (id == "history" and reboot > 0) or (id == "waiting" and onMe > 0) then
+				item.tone = "warning"
+			end
 		end
 		table.insert(items, item)
 	end

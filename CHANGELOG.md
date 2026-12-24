@@ -37,6 +37,7 @@
 - An Agents search that matches a folder shows it from your home, as `~/…`.
 - omp shows each set-aside tool call and its result as one readable line.
 - Tern tints working, blocked and waiting rows again, and the session card's outcome banner.
+- Tern's dashboard tabs show each count once, in orange when it needs you.
 - The agent list keeps updating after the dashboard closes.
 
 ### Docs
