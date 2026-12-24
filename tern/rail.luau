@@ -18,7 +18,7 @@ local function text(ui, key, parent, value, class)
 end
 
 local function button(ui, key, parent, label, class)
-	element(ui, key, parent, class or "rail-button", "button")
+	element(ui, key, parent, class, "button")
 	if label then
 		ui.text(key, label)
 	end
@@ -174,6 +174,37 @@ local artwork = {
 		<circle cx="8.5" cy="5" r="2.5"/><circle cx="15.5" cy="12" r="2.5"/><circle cx="8.5" cy="19" r="2.5"/>]]),
 }
 
+-- Session text, waits and links redraw apart, so a new recap cannot replace an
+-- open Stop question.
+local function drawWaits(ui, m)
+	if model then
+		ui.remove("waits")
+	end
+	element(ui, "waits", "waits-slot", "")
+	if not m.pane or #m.waits == 0 then
+		return
+	end
+	element(ui, "wait-heading", "waits", "rail-line rail-wait-heading")
+	text(ui, "waiting", "wait-heading", "Waiting for", "rail-heading rail-grow")
+	for _, action in m.actions do
+		if action.id == "card_stop_all" then
+			button(ui, action.id, "wait-heading", action.label, "rail-quiet rail-danger")
+		end
+	end
+	for i, wait in m.waits do
+		local row = "wait" .. i
+		element(ui, row, "waits", "rail-line rail-wait")
+		local label = if wait.pending then "Then: " .. wait.label elseif wait.overdue then "Overdue: " .. wait.label else wait.label
+		text(ui, row .. "-label", row, label, if wait.overdue then "rail-warning rail-grow" else "rail-grow")
+		if wait.id then
+			local key, hint = "stop" .. i, "Stop waiting for " .. wait.label
+			button(ui, key, row, "×", "rail-drop rail-danger")
+			ui.attr(key, "title", hint)
+			ui.attr(key, "aria-label", hint)
+		end
+	end
+end
+
 local function drawSession(ui, m)
 	if model then
 		if m.pane ~= model.pane then
@@ -181,10 +212,12 @@ local function drawSession(ui, m)
 		end
 		ui.remove("head")
 		ui.remove("session")
+		ui.remove("linked")
 	end
 	element(ui, "head", "header", "rail-line")
 	text(ui, "project", "head", m.project or "Session", "rail-heading rail-clip rail-grow")
-	element(ui, "session", "detail", "rail-session")
+	element(ui, "session", "session-slot", "")
+	element(ui, "linked", "links-slot", "")
 	local function icon(key, parent, label, symbol)
 		button(ui, key, parent, symbol, if key == "hide" then "rail-icon rail-close" else "rail-icon")
 		if artwork[key] then
@@ -200,24 +233,19 @@ local function drawSession(ui, m)
 	if m.renamePid then
 		icon("rename", "title-line", "Regenerate session title")
 	end
-	local stopAll
 	if m.pane then
 		element(ui, "actions", "session", "rail-actions")
-		if #m.waits == 1 and m.waits[1].id then
-			button(ui, "stop1", "head", "Stop wait…", "rail-stop")
-		end
 		for _, action in m.actions do
 			if action.id == "card_seen" then
-				button(ui, action.id, "head", action.label, "rail-seen")
-			elseif action.id == "card_stop_all" then
-				stopAll = action
-			else
-				button(ui, action.id, "actions", action.label)
+				button(ui, action.id, "head", action.label, "rail-quiet rail-seen")
+				ui.attr(action.id, "title", "Mark what is on you as seen")
+			elseif action.id ~= "card_stop_all" then
+				button(ui, action.id, "actions", action.label, "rail-quiet")
 			end
 		end
-		button(ui, "aside", "actions", "Set aside…")
+		button(ui, "aside", "actions", "Set aside…", "rail-quiet")
 		if m.details then
-			button(ui, "details", "actions", "Session card")
+			button(ui, "details", "actions", "Session card", "rail-quiet")
 		end
 	end
 	icon("settings", "head", "Sidebar settings")
@@ -237,42 +265,39 @@ local function drawSession(ui, m)
 		text(ui, "note", "session", m.note)
 		text(ui, "recap", "session", m.recap, if m.earlier then "rail-muted" else nil)
 		text(ui, "next", "session", m.nextStep, "rail-next")
-		if #m.waits > 0 then
-			element(ui, "wait-heading", "session", "rail-line")
-			text(ui, "waiting", "wait-heading", "Waiting for", "rail-heading rail-grow")
-			if stopAll then
-				button(ui, stopAll.id, "wait-heading", stopAll.label, "rail-stop")
-			end
-		end
-		for i, wait in m.waits do
-			local row = "wait" .. i
-			element(ui, row, "session", "rail-line")
-			local label = if wait.pending then "Then: " .. wait.label elseif wait.overdue then "Overdue: " .. wait.label else wait.label
-			text(ui, row .. "-label", row, label, if wait.overdue then "rail-warning rail-grow" else "rail-grow")
-			if wait.id and #m.waits > 1 then
-				button(ui, "stop" .. i, row, "Stop…", "rail-stop")
-			end
-		end
 		if #m.links > 0 then
-			text(ui, "links", "session", "Links", "rail-heading")
+			element(ui, "links-heading", "linked", "rail-line")
+			text(ui, "links", "links-heading", "Links", "rail-heading rail-grow")
 			if m.refresh then
-				button(ui, "refresh", "session", "Refresh GitHub", "rail-button")
+				button(ui, "refresh", "links-heading", "Refresh GitHub", "rail-quiet")
 			end
 		end
 		for i, link in m.links do
-			button(ui, "link" .. i, "session", link.label, "rail-link rail-clip")
+			button(ui, "link" .. i, "linked", link.label, "rail-link rail-clip")
 			ui.attr("link" .. i, "title", link.url)
 		end
 	end
 end
 
--- A native modal inside a sidebar sheet can trap input below the viewport.
--- Keep the question in the pinned header, independent of recap updates.
+-- A native modal inside a sidebar sheet can trap input below the viewport, so
+-- the question takes the place of the row it is about.
 local function cancelStop(ui)
 	if not pending then return end
 	pending = nil
-	ui.remove("question")
-	ui.classes("header", "rail-header")
+	drawWaits(ui, model)
+end
+
+-- The buttons name waits by position, so a reorder counts as a change too.
+local function sameWaits(m)
+	if model.pane ~= m.pane or model.stopSet ~= m.stopSet or #model.waits ~= #m.waits then
+		return false
+	end
+	for i, wait in m.waits do
+		if model.waits[i].id ~= wait.id then
+			return false
+		end
+	end
+	return true
 end
 
 local function render(ui, m)
@@ -280,16 +305,20 @@ local function render(ui, m)
 		ui.attr("rail", "data-surface", if m.transparent == false then "tinted" else "clear")
 		ui.attr("rail", "data-status", if m.colors == false then "plain" else "color")
 	end
-	if pending and (pending.stopSet ~= m.stopSet or m.pane ~= model.pane) then
-		cancelStop(ui)
-	end
-	if pending then pending.version = m.version end
-	if sessionChanged(m) then
+	local dropped = pending ~= nil and not sameWaits(m)
+	if dropped then pending = nil end
+	local changed = sessionChanged(m)
+	if changed then
 		drawSession(ui, m)
 	else
 		for _, action in m.actions or {} do
 			if action.id == "card_seen" then ui.text(action.id, action.label) end
 		end
+	end
+	if pending then
+		pending.version = m.version
+	elseif changed or dropped then
+		drawWaits(ui, m)
 	end
 	drawAgents(ui, m)
 	model = m
@@ -329,6 +358,10 @@ local function mount(ui, m)
 	element(ui, "top", "rail", "rail-top")
 	element(ui, "header", "top", "rail-header")
 	element(ui, "detail", "top", "rail-detail")
+	element(ui, "content", "detail", "rail-session")
+	for _, slot in { "session-slot", "waits-slot", "links-slot" } do
+		element(ui, slot, "content", "")
+	end
 	element(ui, "separator", "rail", "rail-separator")
 	ui.attr("separator", "title", "Drag to resize session details")
 	element(ui, "bottom", "rail", "rail-bottom")
@@ -355,10 +388,6 @@ local function event(ui, ev)
 			share = setHeight(ui, fraction)
 			ui.send("detailShare", "size", tostring(share))
 		end
-		return
-	end
-	if ev.ev == "shortcut" and ev.value == "cancel-stop" then
-		cancelStop(ui)
 		return
 	end
 	if ev.ev ~= "click" then
@@ -402,17 +431,17 @@ local function event(ui, ev)
 		showGroup(ui, first, project)
 	elseif key == "card_stop_all" or index then
 		local wait = if index then model.waits[tonumber(index)] else nil
-		pending = { id = if wait then wait.id else key, version = model.version, stopSet = model.stopSet }
-		ui.classes("header", "rail-header confirming")
-		element(ui, "question", "header", "rail-question")
-		local prompt = if wait then "Stop wait: " .. wait.label .. "?" else "Stop all " .. #model.waits .. " waits?"
-		text(ui, "prompt", "question", prompt, "rail-heading rail-clip")
-		ui.attr("prompt", "title", prompt)
-		element(ui, "choices", "question", "rail-line")
-		button(ui, "cancel-stop", "choices", "Cancel")
-		button(ui, "confirm-stop", "choices", if wait then "Stop" else "Stop all", "rail-stop")
-		ui.shortcut("question", "escape", "cancel-stop")
-		ui.focus("cancel-stop")
+		pending = { id = if wait then wait.id else key, version = model.version }
+		local row = if wait then "wait" .. index else "wait-heading"
+		ui.classes(row, "rail-line rail-confirming")
+		element(ui, "question", row, "rail-line rail-question")
+		local prompt = if wait then "Stop waiting?" else "Stop all " .. #model.waits .. " waits?"
+		text(ui, "prompt", "question", prompt, "rail-heading rail-grow")
+		if wait then ui.attr("prompt", "title", wait.label) end
+		-- Keep lands where the × was, so a double click cannot confirm.
+		button(ui, "confirm-stop", "question", if wait then "Stop" else "Stop all", "rail-quiet rail-stop")
+		button(ui, "cancel-stop", "question", "Keep", "rail-quiet")
+		-- No Escape: Tern keeps the keyboard in the terminal, where it can interrupt the agent.
 	elseif link then
 		ui.send(link, "link", model.version)
 	elseif string.match(key, "^card_") then

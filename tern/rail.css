@@ -82,8 +82,6 @@
 	border-color: rgba(128, 128, 128, 0.24);
 }
 .sterna-rail .rail-header { flex: none; padding: 0 3px; }
-.sterna-rail .rail-header.confirming > .rail-line { display: none; }
-.sterna-rail .rail-question .rail-line { margin-top: 4px; }
 .sterna-rail .rail-detail, .sterna-rail .rail-agents {
 	flex: 1 1 0;
 	min-height: 0;
@@ -104,7 +102,13 @@
 }
 .sterna-rail .rail-header .rail-line { flex-wrap: wrap; }
 .sterna-rail .rail-status { flex: 0 0 100%; color: var(--accent); }
-.sterna-rail .rail-actions { flex-wrap: wrap; gap: 3px; margin: 4px 0; }
+/* Text buttons line up with the text above them, not with their hover background. */
+.sterna-rail .rail-actions { flex-wrap: wrap; gap: 2px 4px; margin: 2px -6px; }
+.sterna-rail .rail-wait { min-height: 24px; margin: 0 -4px; padding: 0 0 0 4px; border-radius: 4px; }
+.sterna-rail .rail-wait-heading { min-height: 24px; }
+.sterna-rail .rail-wait:hover { background: rgba(128, 128, 128, 0.14); }
+.sterna-rail .rail-confirming > :not(.rail-question) { display: none; }
+.sterna-rail .rail-question { flex: 1 1 0; min-width: 0; }
 .sterna-rail .rail-grow { flex: 1 1 0; min-width: 0; }
 .sterna-rail .rail-heading { font-weight: 600; }
 .sterna-rail .rail-title-line { padding: 3px 0; font-size: 14px; font-weight: 600; }
@@ -153,11 +157,19 @@
 	color: var(--accent);
 	font-weight: 550;
 }
-.sterna-rail .rail-button, .sterna-rail .rail-tab, .sterna-rail .rail-stop {
-	background: rgba(128, 128, 128, 0.20);
-	border: 1px solid rgba(128, 128, 128, 0.38);
-	font-weight: 550;
+.sterna-rail .rail-quiet { flex: none; opacity: .76; font-weight: 500; }
+.sterna-rail .rail-quiet:hover, .sterna-rail .rail-quiet:focus-visible { opacity: 1; }
+.sterna-rail .rail-drop {
+	flex: none;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	text-align: center;
+	font-size: 16px;
+	opacity: 0;
 }
+.sterna-rail .rail-wait:hover .rail-drop { opacity: .76; }
+.sterna-rail .rail-wait .rail-drop:hover, .sterna-rail .rail-drop:focus-visible { opacity: 1; }
 .sterna-rail .rail-branch, .sterna-rail .rail-link, .sterna-rail .rail-info { color: var(--accent); }
 .sterna-rail .rail-link { display: block; width: 100%; padding-left: 0; }
 .sterna-rail .rail-icon {
@@ -186,7 +198,10 @@
 	color: var(--accent);
 }
 .sterna-rail:not(:hover) .rail-title-line .rail-icon { opacity: 0; pointer-events: none; }
-.sterna-rail .rail-stop { color: var(--sf-c-error, #ed6675); }
+.sterna-rail .rail-stop, .sterna-rail .rail-danger:hover, .sterna-rail .rail-danger:focus-visible {
+	color: var(--sf-c-error, #ed6675);
+}
+.sterna-rail .rail-stop { opacity: 1; font-weight: 600; }
 .sterna-rail .rail-warning { color: var(--sf-c-warning, #df9d41); font-weight: 600; }
 .sterna-rail .rail-agents-head {
 	flex: none;
@@ -231,13 +246,8 @@
 	background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .sterna-rail button:not(.rail-icon):active { background: color-mix(in srgb, var(--accent) 38%, transparent); }
-.sterna-rail .rail-seen {
-	background: var(--accent);
-	color: var(--card, white);
-	font-weight: 600;
-	padding: 4px 12px;
+.sterna-rail[data-status] .rail-stop:hover, .sterna-rail[data-status] .rail-stop:focus-visible,
+.sterna-rail[data-status] .rail-danger:hover, .sterna-rail[data-status] .rail-danger:focus-visible {
+	background: rgb(from var(--sf-c-error, #ed6675) r g b / 16%);
 }
-.sterna-rail .rail-seen:hover, .sterna-rail .rail-seen:focus-visible {
-	background: color-mix(in srgb, var(--accent) 80%, black);
-}
-.sterna-rail .rail-seen:active { background: color-mix(in srgb, var(--accent) 65%, black); }
+.sterna-rail .rail-seen { opacity: 1; color: var(--sf-c-warning, #df9d41); font-weight: 600; }

@@ -2996,7 +2996,7 @@ local function railModel(cx: WindowCx, r: any, info: PaneInfo?)
 		table.insert(m.actions, { id = id, label = label })
 	end
 	if (entry.on_me or (card.on_you and #card.on_you > 0)) and not r.progress and not r.seen then
-		add("card_seen", "Seen")
+		add("card_seen", "✓ Seen")
 	end
 	if entry.retry and not r.seen then
 		add("card_retry", "Retry")
@@ -3005,7 +3005,7 @@ local function railModel(cx: WindowCx, r: any, info: PaneInfo?)
 		add("card_snooze", "Snooze 1d")
 	end
 	if #m.waits > 1 then
-		add("card_stop_all", "Stop all waits…")
+		add("card_stop_all", "Stop all…")
 	end
 	local close = val(card.close)
 	if not r.seen and close and not info.parked then

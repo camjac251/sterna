@@ -137,7 +137,7 @@ class Shots(base.Take):
         self.tern("focus", str(self.panes[base.SESSIONS[1]["id"]][1]))
         self.ctl("plugins", "run", COMMAND + "sidebar")
         self.wait_shown(r"button\.rail-row\.rail-selected$")
-        self.wait_shown(r"button\.rail-stop$")
+        self.wait_shown(r"div\.rail-line\.rail-wait$")
         self.save(self.snap("sidebar"), "sidebar")
         for project, client in (("beacon", "omp"), ("harbor", "claude")):
             self.tern("focus", str(self.tabs[project]))

@@ -297,8 +297,9 @@ A wait ends by hand in one of two ways, and each button means one thing:
   you, and closes exactly those waits.
 - **Stop** ends a wait, including any steps chained behind it. On the session
   card, use `×` beside one wait or **Stop N waits…** for all of them. The
-  Waiting tab, card and sidebar ask you to confirm. In the sidebar the question
-  appears at the top, so you can keep typing in the terminal.
+  Waiting tab, card and sidebar ask you to confirm. In the sidebar, hover over
+  a wait for its `×`. The question takes that row's place, so you can keep
+  typing in the terminal.
 
 Two kinds of snooze, for two different things:
 

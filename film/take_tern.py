@@ -772,7 +772,7 @@ class Take:
 
             # The focused pane is the omp session waiting for design review.
             self.caption("Session sidebar", "See what omp is waiting for.")
-            self.wait_shown(r"button\.rail-stop$")
+            self.wait_shown(r"div\.rail-line\.rail-wait$")
             self.cut((900, 35, 600, 295))
             time.sleep(2.4)
 

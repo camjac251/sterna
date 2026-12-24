@@ -410,8 +410,8 @@ its meaning:
   before pressing Seen.
 - **Stop** ends a wait after confirmation. Use `×` beside one wait on the
   card or stop all the session's waits at once. In the
-  [sidebar](../README.md#session-sidebar), confirm in the header or press
-  `Esc` to cancel. Stopping a step also stops the steps chained after it.
+  [sidebar](../README.md#session-sidebar), confirm in the wait's row or choose
+  **Keep** to cancel. Stopping a step also stops the steps chained after it.
 
 Each shows in "Since set aside" as `Seen: …` or `Stopped: …`. On a session set
 aside for later, closing the last wait also unpins it.
