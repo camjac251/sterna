@@ -28,6 +28,34 @@ tern genus.
 
 ## What it does
 
+### Session sidebar
+
+Press `Ctrl+Alt+E` or run **Sterna: Toggle session sidebar**. The sidebar
+stays beside your terminal as you switch tabs.
+
+![Codex and omp in Tern, with the focused omp session's wait above the project switcher](docs/tern/sidebar.png)
+
+- **Switch projects.** The lower half groups agents in this Tern window by
+  project. The project you last worked in comes first, with its most recent
+  session at the top. Click a project to fold it. Hover over a session for
+  its recap or last prompt, then click the row to focus its pane.
+- **Pick up the thread.** The upper half follows the focused pane. Check
+  the Git branch, read the recap and open links from the conversation.
+  In omp, hover over the title and click the sparkle to regenerate it
+  without touching your draft. This needs the [omp extension](#omp-extension-set-aside-sessions).
+- **Handle a wait.** Choose **Set aside…** to leave a note and say what
+  you're waiting for. When a row says **On you**, switch to it to see the
+  next step. Mark it **Seen**, snooze it or open the full session card.
+
+The footer opens **Usage**, **Agents**, **Waiting** or **History** in the
+full dashboard. Use Agents to search beyond the current window.
+
+Hover over the sidebar for the arrow to move it left or right and the
+sliders to change transparency, status colors and hover summaries. Drag the
+inner edge to resize it, or the divider above Agents to give the recap more
+room. Tern remembers the side and both sizes. Press `Ctrl+Alt+E` again or
+click **×** to hide it.
+
 ### Agents and History
 
 Every coding-agent session on the machine, running or closed, in one list you
@@ -145,24 +173,8 @@ settings, with search; **Include non-Tern agents** (off by default)
 adds kitty, VS Code and other hosts. Desktop notifications and the panel are
 Plasma-only.
 
-To try the native sidebar on Tern 0.9.55, run `tern plugin link ./tern/native`
-from the checkout alongside the main plugin. Remove them with
-`tern plugin unlink sterna-native`. The two plugins exchange sidebar data and clicks
-through temporary files in Tern's local plugin data directory.
-
-Use **Sterna: Toggle session sidebar** (`Ctrl+Alt+E`) to follow the focused pane.
-The full dashboard shortcuts still work.
-The close icon stays visible. Hover over the sidebar to reveal settings and the
-left/right arrow. In omp sessions with the Sterna and compatible `/rename-auto`
-extensions, hover also reveals a sparkle icon after the title. Click it to regenerate
-the title without submitting or replacing your draft. Drag the sidebar's inner edge to
-change its width or the divider above Agents to resize session details. Tern
-remembers the side and both sizes. Hover over an agent to read its recap.
-The sliders icon opens **Sterna Settings → Sidebar** for background transparency,
-status colors and hover summaries. Under **Agents → History**, set how many
-recently closed sessions History shows.
-**Set aside…** uses the omp wait menu in omp sessions and the Tern picker in ordinary panes.
-Stopping waits asks for confirmation.
+**Set aside…** opens the omp wait menu in omp sessions and Tern's picker
+in ordinary panes.
 
 ## Works well with
 
@@ -217,7 +229,7 @@ build, so there usage comes from omp and Meridian only, or you turn it off.
 
 | Requirement | Tern | Plasma | Enables |
 | --- | :---: | :---: | --- |
-| [Tern](https://stencil.so/tern) 0.9.23 or later | Required | | The extension |
+| [Tern](https://stencil.so/tern) 1.0.3 or later | Required | | The dashboard, the [sidebar](#session-sidebar) and the widgets |
 | Python 3.10+ | Required | Required | The shared helpers |
 | [omp](https://github.com/can1357/oh-my-pi) 19.2.1 or later | Optional | Optional | Usage for Claude, Codex, z.ai and OpenCode Go (see [where usage comes from](docs/usage.md#where-usage-comes-from)); `/wait`, the agent's `waitingfor` tool, the row above the composer and prompt delivery for set-aside sessions |
 | [`gh`](https://cli.github.com), logged in | Optional | Optional | Pull request and release waits |
@@ -266,6 +278,8 @@ tern plugin link tern
 
 Keep the checkout in place while the extension is linked; it runs its helpers
 from there.
+
+Press `Ctrl+Alt+E` to open the [session sidebar](#session-sidebar).
 
 Then place its widgets: palette › **Edit widgets…**, or for example
 `tern ctl widgets set sterna/claude@ring sterna/codex@ring sterna/agents sterna/on-me spacer status`
@@ -326,6 +340,7 @@ install it as [KDE Plasma widget › Install](docs/plasma.md#install) says.
 | Key | Action | Where |
 | --- | --- | --- |
 | `Super+A` | Open the popup on Agents | Plasma |
+| `Ctrl+Alt+E` | Show or hide the session sidebar | Tern |
 | `Ctrl+Alt+A` | Open the dashboard on Agents, every live session; pressed again on the focused Agents tab, close it | Tern |
 | `Ctrl+Alt+P` | Open the dashboard on Usage, every account's limits; pressed again on the focused Usage tab, close it. With usage tracking off, a toast says so | Tern |
 | `Ctrl+Alt+W` | Open the dashboard on Waiting, the sessions set aside; pressed again on the focused Waiting tab, close it | Tern |
@@ -400,6 +415,9 @@ To update by hand, close any open dashboard first so it can restore your layout:
 git pull
 tern plugin reload
 ```
+
+If you're upgrading from 2.0.1 or earlier, update Tern to 1.0.3 first: older
+versions can't load Sterna.
 
 Plasma widget: see [KDE Plasma widget › Update](docs/plasma.md#update).
 

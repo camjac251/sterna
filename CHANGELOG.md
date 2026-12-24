@@ -5,6 +5,7 @@
 ### Breaking
 
 - The dashboard's Usage tab opens with `Ctrl+Alt+P`, as Tern 0.9.52 takes `Ctrl+Alt+U`.
+- Update Tern to 1.0.3 or later before you update Sterna.
 
 ### Features
 - The session sidebar follows the focused pane and its Git branch.

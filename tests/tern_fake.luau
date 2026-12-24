@@ -201,8 +201,21 @@ do
 		now = function(): number
 			return 0
 		end,
-		-- Records each node, { ui = name, args = { … } }, so checks can read what a view shows (fake.text).
-		ui = setmetatable({}, { __index = function(_, name: string)
+		-- A window's mounts land in fake.mounts. Every other name is a view builder and
+		-- records its node, { ui = name, args = { … } }, so checks can read what a view shows (fake.text).
+		ui = setmetatable({
+			mount = function(id: string, spec: any)
+				fake.mounts[id] = spec
+			end,
+			update = function(id: string, model: any)
+				assert(fake.mounts[id], "no mount " .. id).model = model
+			end,
+			unmount = function(id: string): boolean
+				local open = fake.mounts[id] ~= nil
+				fake.mounts[id] = nil
+				return open
+			end,
+		}, { __index = function(_, name: string)
 			return function(...)
 				return { ui = name, args = { ... } }
 			end
@@ -212,6 +225,18 @@ do
 			return any
 		end,
 	})
+
+	-- The mounted confirmation, which there is at most one of.
+	function fake.question(): any
+		local found
+		for _, spec in fake.mounts do
+			if spec.ui == "confirm" then
+				assert(not found, "two confirmations at once")
+				found = spec
+			end
+		end
+		return found
+	end
 
 	-- Runs every check in order, each in its own pcall; prints one line per check.
 	local checks: { { name: string, fn: () -> () } } = {}
@@ -260,20 +285,8 @@ do
 end
 
 -- What the halves `require`: tern/common.luau, which tests/test_tern_luau.py
--- splices in as fake.common, and a fake tern/mounts.luau.
+-- splices in as fake.common.
 local function require(name)
-	if name == "./common" then
-		return fake.common
-	end
-	assert(name == "./mounts")
-	return {
-		active = function() return true end,
-		mount = function(id, spec) fake.mounts[id] = spec end,
-		update = function(id, model) fake.mounts[id].model = model end,
-		unmount = function(id)
-			local spec = fake.mounts[id]
-			fake.mounts[id] = nil
-			return spec ~= nil
-		end,
-	}
+	assert(name == "./common")
+	return fake.common
 end

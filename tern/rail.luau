@@ -146,7 +146,7 @@ end
 -- The service versions actions, waits and links together. An age tick in a
 -- different pane must not replace the button under the pointer.
 local sessionFields = {
-	"pane", "preview", "version", "project", "title", "branch", "facts", "health",
+	"pane", "version", "project", "title", "branch", "facts", "health",
 	"note", "recap", "earlier", "nextStep", "details", "refresh", "status",
 }
 
@@ -198,10 +198,10 @@ local function drawSession(ui, m)
 	element(ui, "title-line", "session", "rail-title-line")
 	text(ui, "title", "title-line", m.title, "rail-title")
 	if m.renamePid then
-		icon("rename", "title-line", "Regenerate session title (/rename-auto)")
+		icon("rename", "title-line", "Regenerate session title")
 	end
 	local stopAll
-	if m.pane and not m.preview then
+	if m.pane then
 		element(ui, "actions", "session", "rail-actions")
 		if #m.waits == 1 and m.waits[1].id then
 			button(ui, "stop1", "head", "Stop wait…", "rail-stop")
@@ -228,14 +228,11 @@ local function drawSession(ui, m)
 		ui.attr("status", "title", m.status)
 	end
 	if m.pane then
-		if not m.preview and m.branch then
+		if m.branch then
 			text(ui, "branch", "session", m.branch, "rail-branch rail-clip")
 			ui.attr("branch", "title", m.branch)
 		end
 		text(ui, "facts", "session", m.facts, "rail-muted")
-		if m.preview then
-			return
-		end
 		text(ui, "health", "session", m.health, "rail-warning")
 		text(ui, "note", "session", m.note)
 		text(ui, "recap", "session", m.recap, if m.earlier then "rail-muted" else nil)
@@ -283,7 +280,7 @@ local function render(ui, m)
 		ui.attr("rail", "data-surface", if m.transparent == false then "tinted" else "clear")
 		ui.attr("rail", "data-status", if m.colors == false then "plain" else "color")
 	end
-	if pending and (pending.stopSet ~= m.stopSet or m.pane ~= model.pane or m.preview) then
+	if pending and (pending.stopSet ~= m.stopSet or m.pane ~= model.pane) then
 		cancelStop(ui)
 	end
 	if pending then pending.version = m.version end
@@ -320,7 +317,8 @@ local function setHeight(ui, fraction)
 end
 
 local function mount(ui, m)
-	if left == nil then left = m.left == true end
+	local saved = m.layout or {}
+	if left == nil then left = saved.left == true end
 	element(ui, "frame", "", if left then "sterna-frame sterna-left" else "sterna-frame sterna-right")
 	ui.layer("frame", "sheet", { trap = "none" })
 	if left then element(ui, "slot", "frame", "rail-slot") else element(ui, "space", "frame", "") end
@@ -342,8 +340,8 @@ local function mount(ui, m)
 	for _, label in { "Usage", "Agents", "Waiting", "History" } do
 		button(ui, "tab-" .. string.lower(label), "footer", label, "rail-tab")
 	end
-	width = setWidth(ui, width or m.width or 292)
-	share = setHeight(ui, share or m.detailShare or 0.32)
+	width = setWidth(ui, width or saved.width or 292)
+	share = setHeight(ui, share or saved.detailShare or 0.32)
 	render(ui, m)
 end
 

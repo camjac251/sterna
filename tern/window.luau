@@ -20,7 +20,6 @@
 -- attached to a remote host runs this half on its own machine, beside another
 -- daemon. Layout work therefore goes through the window API only.
 
-local mounts = require("./mounts")
 local common = require("./common")
 local val, epoch, firstLine = common.val, common.epoch, common.firstLine
 local KIND = "sterna.dashboard"
@@ -1522,27 +1521,26 @@ end
 -- Tern's preset takes Ctrl+Alt+Shift+B (browser PiP); the omp extension's details panel shares this chord outside Tern.
 tern.command({ id = "session_card", title = "Sterna: Session card", icon = "message", keys = { "ctrl+alt+i" }, run = toggleCard })
 
--- Each mount owns exactly the action that opened it. Dismissal or replacement
--- drops that action; the caller checks the target again with the answer's cx.
+-- Each question mounts under an id of its own: Tern would keep the alert on
+-- screen for a reused id, and its answer would run the newer question's action.
+-- The caller checks the target again with the answer's cx.
+local questions = 0
 local function confirmStop(cx: WindowCx, what: string, callback: (WindowCx) -> ())
 	if not onLocalHost(cx) then
 		cx:toast("info", "Sterna: switch to the local host to stop waits")
 		return
 	end
-	if not mounts.active() then
-		cx:pick({ placeholder = "Stop " .. what .. "?", items = { { label = "Cancel" }, { label = "Stop", stop = true } } }):next(function(item, _, nextCx)
-			if item and item.stop and nextCx and onLocalHost(nextCx) then callback(nextCx) end
-		end)
-		return
-	end
-	mounts.mount("confirm", {
-		slot = "overlay.modal", model = { what = what },
+	tern.ui.unmount("confirm" .. questions)
+	questions += 1
+	local id = "confirm" .. questions
+	tern.ui.mount(id, {
+		ui = "confirm", slot = "overlay.modal", model = { what = what },
 		event = function(ev, nextCx)
 			if ev.key ~= "stop" or ev.ev ~= "answer" then
 				return
 			end
-			local dismissed = mounts.unmount("confirm")
-			if dismissed and ev.value == "confirm" and onLocalHost(nextCx) then
+			local open = tern.ui.unmount(id)
+			if open and ev.value == "confirm" and onLocalHost(nextCx) then
 				callback(nextCx)
 			end
 		end,
@@ -2937,7 +2935,7 @@ local function railModel(cx: WindowCx, r: any, info: PaneInfo?)
 	local s = summary()
 	local rows = railAgents(cx, s, os.time())
 	local m: any = { agents = rows, pane = r.pane, transparent = not s or s.sidebarTransparent ~= false,
-		colors = not s or s.sidebarColors ~= false }
+		colors = not s or s.sidebarColors ~= false, layout = tern.kv.get("sidebarLayout") }
 	for _, a in rows do
 		if a.pane == r.pane then
 			m.title, m.project = a.title, a.project
@@ -3035,7 +3033,6 @@ local function drawRail(cx: WindowCx, r: any)
 		return
 	end
 	local model = railModel(cx, r, info)
-	model.focusDirect = opened == nil
 	model.stopSet = tern.json.encode({ session = session, ids = waitSet(model.waits) })
 	local sig = tern.json.encode(model)
 	if sig ~= r.shown then
@@ -3043,7 +3040,7 @@ local function drawRail(cx: WindowCx, r: any)
 		local targets = tern.json.encode({ waits = model.waits, actions = model.actions, links = model.links, rename = model.renamePid })
 		model.version = if targets == r.targets then r.model.version else tostring(os.clock())
 		r.model, r.shown, r.targets = model, sig, targets
-		mounts.update("rail", model)
+		tern.ui.update("rail", model)
 	end
 end
 
@@ -3090,7 +3087,7 @@ local function refreshRail(cx: WindowCx)
 		local revision = tern.kv.get("sidebarRevision")
 		if r.sig == sig and r.gitAt and now - r.gitAt < CARD_LOCAL_S
 			and r.revision == revision and r.minute == now // 60
-			and r.summary == summarySig and r.title == info.title and r.model and r.model.focusDirect == (opened == nil) then
+			and r.summary == summarySig and r.title == info.title and r.model then
 			return
 		end
 		r.summary, r.title = summarySig, info.title
@@ -3158,7 +3155,18 @@ end
 local function railEvent(ev, cx: WindowCx)
 	if ev.ev == "hide" then
 		rail = nil
-		mounts.unmount("rail")
+		tern.ui.unmount("rail")
+		return
+	end
+	if ev.ev == "dock" or ev.ev == "size" then
+		-- The sidebar has moved already; this is where it opens next time.
+		local saved = table.clone(tern.kv.get("sidebarLayout") or {})
+		if ev.ev == "dock" then
+			saved.left = ev.value == "left"
+		else
+			saved[ev.key] = tonumber(ev.value)
+		end
+		tern.kv.set("sidebarLayout", saved)
 		return
 	end
 	if ev.ev == "settings" then
@@ -3189,7 +3197,7 @@ local function railEvent(ev, cx: WindowCx)
 	if not pane or pane ~= r.pane or session ~= r.session or renamePid ~= r.renamePid or ev.value ~= r.model.version then
 		cx:toast("info", "Sterna: the session changed. Choose the action again.")
 		refreshRail(cx)
-		if rail == r then mounts.update("rail", r.model) end
+		if rail == r then tern.ui.update("rail", r.model) end
 		return
 	end
 	if ev.ev == "rename" then
@@ -3214,7 +3222,7 @@ local function railEvent(ev, cx: WindowCx)
 		if not entry or entry.session ~= session or (ev.ev ~= "stop" and r.sig ~= cardSig(session, pane)) then
 			cx:toast("info", "Sterna: the waits changed. Choose the action again.")
 			refreshRail(cx)
-			if rail == r then mounts.update("rail", r.model) end
+			if rail == r then tern.ui.update("rail", r.model) end
 			return
 		end
 		if ev.ev == "stop" and ev.key ~= "card_stop_all" then
@@ -3259,24 +3267,16 @@ local function railEvent(ev, cx: WindowCx)
 	end
 end
 
-tern.command({ id = "sidebar", title = "Sterna: Toggle session sidebar", icon = "users", keys = { "ctrl+alt+e" }, run = function(cx)
-	local function flush()
-		-- The companion can reload independently. Its normal poll still drains queued messages.
-		local ok, err = pcall(function() cx.actions:run("plugin.sterna-native.flush") end)
-		if not ok then tern.log.debug("sterna: sidebar dispatch", err) end
-	end
+local function toggleRail(cx: WindowCx)
 	if rail then
 		rail = nil
-		mounts.unmount("rail")
-		flush()
+		tern.ui.unmount("rail")
 		return
 	end
-	if not mounts.active() then
-		cx:toast("info", "Sterna: link the native sidebar plugin", "tern plugin link " .. tern.plugin.dir .. "/native")
-		return
-	end
-	mounts.mount("rail", {
-		slot = "sidebar.panel", model = { title = "Session", agents = {} }, event = railEvent,
+	-- The sidebar reads its layout only when it mounts; an update never applies it.
+	tern.ui.mount("rail", {
+		ui = "rail", slot = "sidebar.panel", event = railEvent,
+		model = { title = "Session", agents = {}, layout = tern.kv.get("sidebarLayout") },
 		closed = function(reason, err, nextCx)
 			rail = nil
 			if reason == "failed" then
@@ -3286,9 +3286,9 @@ tern.command({ id = "sidebar", title = "Sterna: Toggle session sidebar", icon = 
 	})
 	rail = {}
 	refreshRail(cx)
-	flush()
 	publishPanes(cx)
-end })
+end
+tern.command({ id = "sidebar", title = "Sterna: Toggle session sidebar", icon = "users", keys = { "ctrl+alt+e" }, run = toggleRail })
 
 local function poll(cx: WindowCx?)
 	local s = tern.kv.get("summary")

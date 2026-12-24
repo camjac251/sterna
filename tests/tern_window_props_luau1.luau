@@ -332,7 +332,7 @@ do (function()
 		local function press() fake.handlers.canvas_action({ pane = cx.nextPane, owner = "sterna", act = "card_stop_all", about = about }, cx) end
 		for _ = 1, draw(2, 6) do press() end
 		assert(#matching("sterna_waiting.py", "stop") == 0 and #cx.closed == 0, "stopped under the unarmed label")
-		local confirm = fake.mounts.confirm.event
+		local confirm = fake.question().event
 		fake.kv.summary.waiting.health = { text = "Last check: one minute ago" }
 		for _ = 1, draw(2, 5) do confirm({ key = "stop", ev = "answer", value = "confirm" }, cx) end
 		local reads = matching("sterna_waiting.py", "list")

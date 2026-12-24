@@ -6,7 +6,13 @@ description = "Coding-agent sessions you can search and jump to, set-aside sessi
 icon = "gauge"
 host = "host.luau"
 window = "window.luau"
-styles = ["sterna.css"]
+styles = ["sterna.css", "rail.css"]
+
+[ui.rail]
+entry = "rail.luau"
+
+[ui.confirm]
+entry = "confirm.luau"
 
 [[blocks]]
 id = "dashboard"

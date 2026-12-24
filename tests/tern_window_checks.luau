@@ -163,12 +163,46 @@ do (function()
 		function cx.session.focused() return 1 end
 		local closed
 		function cx.layout.close(_, id) closed = id end
-		local saved = mounts.update
-		mounts.update = function() error("renderer disconnected") end
+		local saved = tern.ui.update
+		tern.ui.update = function() error("renderer disconnected") end
 		rail = {}
 		fake.handlers.focus({ pane = 1 }, cx)
-		rail, mounts.update = nil, saved
+		rail, tern.ui.update = nil, saved
 		assert(closed == 9, "dashboard still open after focusing the shell")
+	end)
+
+	check("the sidebar reopens on the side and at the sizes it was left with", function()
+		fresh()
+		fake.frozenKv = true
+		local cx = fakeCx("w", "local", { { pane = 1, title = "Shell" } })
+		function cx.session.focused() return 1 end
+		railEvent({ key = "dock", ev = "dock", value = "left" }, cx)
+		railEvent({ key = "width", ev = "size", value = "324" }, cx)
+		railEvent({ key = "detailShare", ev = "size", value = "0.245" }, cx)
+		-- Tern may draw the mount before the first update, which no longer moves the sidebar.
+		local mount, layout = tern.ui.mount, nil
+		tern.ui.mount = function(id, spec)
+			layout = spec.model.layout
+			mount(id, spec)
+		end
+		toggleRail(cx)
+		toggleRail(cx)
+		tern.ui.mount = mount
+		fake.frozenKv = false
+		assert(layout and layout.left == true and layout.width == 324 and layout.detailShare == 0.245, tern.json.encode(layout))
+	end)
+
+	check("an answer to a replaced Stop question runs neither action", function()
+		fresh()
+		local cx = fakeCx("w", "local", { { pane = 1 } })
+		local ran = {}
+		confirmStop(cx, "a", function() table.insert(ran, "a") end)
+		local first = fake.question().event
+		confirmStop(cx, "b", function() table.insert(ran, "b") end)
+		first({ key = "stop", ev = "answer", value = "confirm" }, cx)
+		assert(#ran == 0 and fake.question().model.what == "b", "the old alert answered for the new question")
+		fake.question().event({ key = "stop", ev = "answer", value = "confirm" }, cx)
+		assert(#ran == 1 and ran[1] == "b" and not fake.question())
 	end)
 
 	check("sidebar opens a parked single-pane tab even when it cannot split it out", function()
@@ -270,11 +304,11 @@ do (function()
 		press()
 		press() -- repeating the original click is not confirmation
 		assert(stops() == 0 and not closed, "a repeated press stopped waits")
-		fake.mounts.confirm.event({ key = "stop", ev = "answer", value = "cancel" }, cx)
+		fake.question().event({ key = "stop", ev = "answer", value = "cancel" }, cx)
 		assert(stops() == 0 and not closed, "cancel stopped waits")
 		press()
 		fake.kv.summary.waiting.panes["5"].session = "other"
-		fake.mounts.confirm.event({ key = "stop", ev = "answer", value = "confirm" }, cx)
+		fake.question().event({ key = "stop", ev = "answer", value = "confirm" }, cx)
 		assert(stops() == 0 and not closed, "stopped a replacement session")
 		assert(#fake.runsOf("sterna_waiting.py") == 0, "replacement session must not even be queried")
 	end)
@@ -289,7 +323,7 @@ do (function()
 				args = { "stop", "--pane", "5", "--all" },
 			}
 			waitingRequest(cx)
-			fake.mounts.confirm.event({ key = "stop", ev = "answer", value = "confirm" }, cx)
+			fake.question().event({ key = "stop", ev = "answer", value = "confirm" }, cx)
 			local read = fake.runsOf("sterna_waiting.py")[1]
 			assert(fake.has(read.argv, "list"))
 			read.cx = cx
