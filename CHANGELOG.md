@@ -32,6 +32,7 @@
 - New omp sessions show their title and first recap without a tab switch.
 - Stop wait asks for confirmation in the sidebar header without blocking the terminal.
 - Update commands work when the checkout path ends in a space.
+- omp shows each set-aside tool call and its result as one readable line.
 - Tern tints working, blocked and waiting rows again, and the session card's outcome banner.
 - The agent list keeps updating after the dashboard closes.
 

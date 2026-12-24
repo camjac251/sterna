@@ -944,6 +944,47 @@ async function toolPrTarget(params, cwd: string): Promise<string[]> {
 	return params.repo ? [`--repo=${params.repo}`, `--number=${params.number}`] : prTarget(String(params.number), cwd);
 }
 
+const TOOL_TITLES = { add: "Wait", babysit_pr: "Babysit", park: "Park", snooze: "Snooze", stop: "Stop", end_repeat: "End repeat", list: "Waits" };
+
+/** The tool call as one line, a title and what it sets: never its raw arguments. `args` may still stream in. */
+export function toolCallSpans(args): { t: string; s?: string }[] {
+	const { action, every } = args ?? {};
+	const detail = {
+		add: [args?.label ?? args?.note ?? args?.what ?? args?.kind, every && `every ${every}`, args?.for && `for ${args.for}`],
+		babysit_pr: [args?.pr ?? (args?.number !== undefined ? `PR #${args.number}` : undefined), args?.note],
+		park: ["this session"],
+		snooze: [args?.in !== undefined ? `for ${args.in}` : args?.at && `until ${args.at}`, args?.note],
+		stop: [args?.wait],
+		end_repeat: [args?.wait, args?.reason],
+	}[action] ?? [];
+	const text = detail.filter(Boolean).join(" · ");
+	return [{ t: TOOL_TITLES[action] ?? "Waiting for", s: "toolTitle strong" }, ...(text ? [{ t: " " }, { t: text, s: "muted" }] : [])];
+}
+
+/** The tool's result as one line: what it set and whether it parked, or the error in full. */
+export function toolResultSpans(result, args): { t: string; s?: string }[] {
+	const text = (result?.content ?? []).map((part) => part.text ?? "").join("\n");
+	let answer;
+	try {
+		answer = result?.isError ? undefined : JSON.parse(text);
+	} catch {}
+	if (!answer || typeof answer !== "object") return [{ t: "✗ ", s: "error" }, { t: text, s: "error" }];
+	// A pin, park or snooze that did not happen says why, in the warning tone.
+	const note = answer.pin_error ? `not pinned: ${answer.pin_error}` : (answer.snooze ?? answer.park);
+	const done = note === undefined || /^(parked|snoozed):/.test(note);
+	const tail = note === undefined ? [] : done ? [{ t: " · ", s: "dim" }, { t: note.split(":")[0], s: "muted" }] : [{ t: " · ", s: "dim" }, { t: note, s: "warning" }];
+	let what;
+	if (answer.wait) {
+		const steps = answer.waits?.length > 1 ? ` · ${answer.waits.length} steps` : "";
+		what = `${answer.wait.summary || answer.wait.label}${steps}`;
+	} else if (args?.action === "list") {
+		const open = answer.waits ?? [];
+		what = open.length ? open.map((wait) => wait.label).join(" · ") : "no open waits";
+	} else what = { park: "", snooze: "", stop: `Stopped ${args?.wait ?? ""}`.trim() }[args?.action] ?? "Done";
+	const lead = what ? [{ t: what }] : [];
+	return [done ? { t: "✓ ", s: "success" } : { t: "⚠ ", s: "warning" }, ...lead, ...(what ? tail : tail.slice(1))];
+}
+
 /** One asked line; undefined on Esc. omp's `input` has no prefill, its editor in prompt style does. */
 async function ask(c, title: string, value = ""): Promise<string | undefined> {
 	return (await c.ui.editor(title, value, undefined, { promptStyle: true }))?.trim();
@@ -2278,6 +2319,16 @@ export default function (pi) {
 					: "snoozed, but not parked: Tern has not listed this session's pane yet; park it with action park in a few seconds";
 			}
 			return { content: [{ type: "text", text: JSON.stringify(result) }], details: {} };
+		},
+		// One line each instead of the generic card's raw arguments and JSON; expanded, the JSON too.
+		// The result's line replaces the call's, so a finished call shows one line, not two.
+		mergeCallAndResult: true,
+		renderCall: (args) => jsx("text", { wrap: "none", spans: toolCallSpans(args) }),
+		renderResult: (result, { expanded }, _theme, args) => {
+			const line = jsx("text", { spans: toolResultSpans(result, args) });
+			if (!expanded || result?.isError) return line;
+			const raw = (result?.content ?? []).map((part) => part.text ?? "").join("\n");
+			return jsx("col", { children: [line, jsx("text", { spans: [{ t: raw, s: "dim" }] })] });
 		},
 	});
 }

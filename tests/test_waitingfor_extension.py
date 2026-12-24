@@ -123,6 +123,28 @@ console.log(JSON.stringify(["2026-11-07 10:30am standup", "snooze 2026-11-07 9.3
 """)
         self.assertEqual(answer, ["Not a time: 10:30am", "Not a time: 9.30", "Not a time: 5pm", None])
 
+    def test_a_tool_result_reads_as_one_line_and_an_error_in_full(self) -> None:
+        answer = run_extension_driver(self, r"""
+const { toolCallSpans, toolResultSpans } = await import(process.env.EXTENSION);
+const line = (spans) => spans.map((span) => span.t).join("");
+const set = { session: "s", wait: { label: "Review on head", summary: "PR#42 review on head" }, waits: [{}, {}, {}],
+    park: "not parked: Tern has not listed this session's pane yet; try again in a few seconds" };
+const error = { content: [{ type: "text", text: "A PR needs pr (URL), or number with an optional repo" }], isError: true };
+console.log(JSON.stringify([
+    line(toolCallSpans({ action: "babysit_pr", number: 42, note: "Ship it", park: true })),
+    line(toolResultSpans({ content: [{ type: "text", text: JSON.stringify(set) }] }, { action: "babysit_pr" })),
+    toolResultSpans(error, { action: "babysit_pr" }),
+    line(toolResultSpans({ content: [{ type: "text", text: JSON.stringify({ wait: { label: "Later" }, pinned: false, pin_error: "disk full" }) }] }, { action: "add" })),
+]));
+""")
+        self.assertEqual(answer[0], "Babysit PR #42 · Ship it")
+        # What was set, and the park that did not happen with its reason, not the JSON.
+        self.assertEqual(answer[1], "⚠ PR#42 review on head · 3 steps · not parked: Tern has not listed this "
+                                    "session's pane yet; try again in a few seconds")
+        self.assertEqual(answer[2], [{"t": "✗ ", "s": "error"},
+                                     {"t": "A PR needs pr (URL), or number with an optional repo", "s": "error"}])
+        self.assertEqual(answer[3], "⚠ Later · not pinned: disk full")
+
     def test_a_literal_check_shows_what_it_saved(self) -> None:
         # The check's own -- became the prompt's: the reading shows it.
         answer = self.drive({"line": "check ! grep -q -- x f -- tell me"})
