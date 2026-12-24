@@ -1,12 +1,27 @@
-"""Read-only access to what omp keeps of its sessions: the tails of rollout
+"""Read-only access to what omp keeps of its sessions: the names and tails of
 transcripts and the tables of history.db. Callers judge the rows."""
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
+
+
+def session_files(sessions: Path) -> Iterator[tuple[str, str]]:
+    """(session id, path) of every root transcript (`<time>_<id>.jsonl`) under
+    `sessions`, in glob order, without a Path per file: there can be thousands."""
+    for folder in sessions.glob("*"):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        prefix = str(folder) + os.sep
+        for name in names:
+            if "_" in name and (name.lower() if os.name == "nt" else name).endswith(".jsonl"):
+                yield name[:-len(".jsonl")].partition("_")[2], prefix + name
 
 
 def lines_backward(file: BinaryIO, size: int, chunk: int = 64 * 1024) -> Iterator[bytes]:

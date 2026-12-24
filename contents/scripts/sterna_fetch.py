@@ -61,9 +61,11 @@ import sys
 import threading
 import time
 import urllib.parse
-import urllib.request
+from bisect import bisect_right
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import pairwise
+from operator import itemgetter
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import state_paths
@@ -1607,11 +1609,12 @@ def _usage_cache_scopes(cli: str, providers: list[str]) -> dict[str, str]:
     if config_entries is None:
         return {}
     scopes = {}
+    cli_path = os.path.realpath(shutil.which(cli) or cli)
     for provider in providers:
         entries = [entry for entry in config_entries if entry.get("id") == provider]
         auth_paths = _usage_auth_paths(provider, entries)
         inputs = {
-            "cli": os.path.realpath(shutil.which(cli) or cli),
+            "cli": cli_path,
             "provider": provider,
             "config": entries,
             "environment": {
@@ -1885,9 +1888,12 @@ def _usage_cache_entries(payload: dict, now: _dt.datetime) -> dict[str, dict]:
     return cached
 
 
-def _usage_cache_read(scopes: dict[str, str], now: _dt.datetime) -> dict[str, list[dict]]:
+def _usage_cache_read(scopes: dict[str, str], now: _dt.datetime,
+                      payload: dict | None = None) -> dict[str, list[dict]]:
+    if payload is None:
+        payload = _usage_cache_payload()
     cached = {}
-    for provider, entry in _usage_cache_entries(_usage_cache_payload(), now).items():
+    for provider, entry in _usage_cache_entries(payload, now).items():
         if scopes.get(provider) == entry["scope"]:
             records = entry["records"]
             cached[provider] = [
@@ -1998,23 +2004,24 @@ def _usage_history_entries(payload: dict, now: _dt.datetime) -> dict[str, list[l
     for key, runs in history.items():
         if not isinstance(runs, list):
             continue
-        kept = []
-        for run in runs:
+        last_end = 0
+        for index, run in enumerate(runs):
             if not (
                 isinstance(run, list) and len(run) == 4
                 and type(run[0]) is int and type(run[1]) is int
-                and (kept[-1][1] if kept else 0) <= run[0] <= run[1]
+                and last_end <= run[0] <= run[1]
                 and type(run[2]) in (int, float) and math.isfinite(run[2])
                 and (run[3] is None or type(run[3]) is int)
             ):
-                kept = []
+                runs = []
                 break
             if run[1] > limit:
                 # A clock that ran ahead wrote it; every later run is ahead too.
+                runs = runs[:index]
                 break
-            kept.append(run)
-        if kept:
-            valid[key] = kept
+            last_end = run[1]
+        if runs:
+            valid[key] = runs
     return valid
 
 
@@ -2057,10 +2064,10 @@ def _window_runs(runs: list[list], seconds: int, now: _dt.datetime) -> list[list
     start = int(now.timestamp()) - seconds
     if not runs or runs[-1][1] < start:
         return []
-    base = 0
-    while base + 1 < len(runs) and runs[base + 1][0] <= start:
-        base += 1
-    return runs[base:]
+    # Runs are chronological. Keep the last reading at the boundary, or the
+    # first available reading if the history starts later.
+    base = bisect_right(runs, start, lo=1, key=itemgetter(0)) - 1
+    return runs[base:] if base else runs
 
 
 def _usage_history_prune(history: dict[str, list[list]], now: _dt.datetime) -> None:
@@ -2100,12 +2107,12 @@ def _recent_consumption(runs: list[list], hours: int, now: _dt.datetime) -> dict
     window = _window_runs(runs, hours * 3600, now)
     if not window:
         return None
-    straddles = (window[0][1] < start and len(window) > 1
-                 and window[1][0] - window[0][1] > HISTORY_GAP_SECONDS)
+    changes = pairwise(window)
+    if (window[0][1] < start and len(window) > 1
+            and window[1][0] - window[0][1] > HISTORY_GAP_SECONDS):
+        next(changes)
     consumed = 0.0
-    for index, (previous, current) in enumerate(zip(window, window[1:])):
-        if index == 0 and straddles:
-            continue
+    for previous, current in changes:
         if _usage_history_new_cycle(previous, current):
             consumed += current[2]
         else:
@@ -2395,6 +2402,8 @@ def _forecast_signal(
 
 def _http_worker() -> int:
     """Private HTTP worker: request on stdin, bounded body on stdout."""
+    import urllib.request
+
     try:
         request_data = json.load(sys.stdin)
         headers = {"User-Agent": "sterna", "Accept": "application/json"}
@@ -2688,42 +2697,52 @@ def main(argv: list[str]) -> int:
 
     excluded = set(ids(args.exclude_providers))
     omp_path = _omp_path(args.usage_source)
-    omp_saved = _omp_saved(_usage_cache_payload())
-    detected = _detected_providers(omp_saved["providers"] if omp_path else [])
-    chosen = ids(args.providers) if args.providers is not None else detected
-    providers = [p for p in chosen if p not in excluded]
-    now = _dt.datetime.now(_dt.timezone.utc)
-    scopes = _usage_cache_scopes(cli, providers)
-    cached = _usage_cache_read(scopes, now)
-    restored = [
-        _last_known(record, record.get("refreshError", ""))
-        for p in providers for record in _by_account(cached.get(p, []))
-    ]
-    out = {
-        "updatedAt": max((r["updatedAt"] for r in restored), default=None),
-        "providers": restored,
-        "fatal": None,
-        "forecast": None,
-        # Local files only: a cache read still drops a status omp no longer writes.
-        **_rotations(providers, None),
-        "cliVersion": None,
-        "detected": [{"id": p, "name": _provider_name(p)} for p in detected],
-    }
+    payload = _usage_cache_payload() if omp_path or args.cache_only else {}
+    omp_saved = _omp_saved(payload)
+
+    def selection(saved):
+        detected = _detected_providers(saved["providers"] if omp_path else [])
+        chosen = ids(args.providers) if args.providers is not None else detected
+        return detected, [p for p in chosen if p not in excluded]
+
+    detected, providers = selection(omp_saved)
     cli_missing = not (os.path.isfile(cli) and os.access(cli, os.X_OK)) and not shutil.which(cli)
     until = time.time() + budget
     # A fresh fetch also reads omp, under its own claim, to detect what it serves.
     claims = [*providers, OMP_DETECT_CLAIM] if omp_path else providers
     claimed = [] if args.cache_only or not claims else _claim_fetch(args.min_interval, claims, until)
+    if not claimed and not args.cache_only:
+        # Another poller may have discovered providers while we were claiming.
+        payload = _usage_cache_payload()
+        if omp_path:
+            latest = _omp_saved(payload)
+            if latest["providers"] != omp_saved["providers"]:
+                detected, providers = selection(latest)
+    scopes = _usage_cache_scopes(cli, providers)
     forecast_url = args.forecast_url if "codex" in providers else None
-    # Nothing to claim: every provider is off and no omp to look for new ones.
-    if args.cache_only or not claimed:
+    if not claimed:
+        now = _dt.datetime.now(_dt.timezone.utc)
+        cached = _usage_cache_read(scopes, now, payload)
+        restored = [
+            _last_known(record, record.get("refreshError", ""))
+            for p in providers for record in _by_account(cached.get(p, []))
+        ]
+        out = {
+            "updatedAt": max((r["updatedAt"] for r in restored), default=None),
+            "providers": restored,
+            "fatal": None,
+            "forecast": None,
+            **_rotations(providers, None),
+            "cliVersion": None,
+            "detected": [{"id": p, "name": _provider_name(p)} for p in detected],
+        }
         if claims and not args.cache_only:
             _adopt_shared(restored, now, args.min_interval)
             out["sharedCache"] = True
             # The forecast has its own cache; it isn't part of the claim.
             if forecast_url:
                 out["forecast"] = _fetch_forecast(forecast_url, FORECAST_TIMEOUT)
-        _attach_recent_usage(restored, _usage_history_entries(_usage_cache_payload(), now), now)
+        _attach_recent_usage(restored, _usage_history_entries(payload, now), now)
         # Another poller's claim must not hide a missing CLI: without one, only a
         # reading some source served without error (Meridian's) keeps it from fatal.
         # Only the known providers have a CLI path; omp alone serves the others.
@@ -2736,11 +2755,11 @@ def main(argv: list[str]) -> int:
         # The login fingerprints records carry as `sourceScope`, so a poller
         # showing a fetch's records can drop those of a login since replaced.
         out["scopes"] = scopes
-        json.dump(out, sys.stdout)
-        sys.stdout.write("\n")
+        print(json.dumps(out))
         return 0
 
     # Without the CLI, omp and a running Meridian still serve the providers they know.
+    del payload
     due = [p for p in claimed if p != OMP_DETECT_CLAIM]
     meridian = _Meridian(deadline)
     omp = _Omp(omp_path, deadline)
@@ -2851,8 +2870,7 @@ def main(argv: list[str]) -> int:
         out["fatal"] = _cli_missing_fatal(
             cli, asked_meridian and meridian.snapshot() is None,
             args.usage_source == "omp" and any(map(_omp_served, cli_asked)))
-    json.dump(out, sys.stdout)
-    sys.stdout.write("\n")
+    print(json.dumps(out))
     return 0
 
 

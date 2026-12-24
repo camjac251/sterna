@@ -423,23 +423,17 @@ def _publish(
     ticked: bool = False, problems: list[str] = (),
 ) -> dict:
     """Build the view and write waiting_view.json; callers hold the lock."""
-    view = _build_view(state, now, agents or _read_agents(), omp=omp, ticked=ticked, problems=problems)
-    if ticked or _view_changed(view):
+    # A heartbeat or claim needs the same snapshot both for health and to avoid
+    # waking watchers when only `now` changed. A successful tick needs neither.
+    previous = None if ticked else state_paths.read_json_object(_view_path())
+    view = _build_view(
+        state, now, agents or _read_agents(), omp=omp, ticked=ticked, problems=problems, previous=previous,
+    )
+    if previous is not None:
+        previous["now"] = view["now"]
+    if previous != view:
         state_paths.write_file(_view_path(), json.dumps(view), durable=False)
     return view
-
-
-def _view_changed(view: dict) -> bool:
-    """Whether `view` says more than the file already does besides its `now`:
-    a claim or heartbeat that changed nothing seen leaves the file, and its
-    watchers, alone. Ticks still write, so `now` stays fresh."""
-    try:
-        current = json.loads(_view_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return True
-    if not isinstance(current, dict):
-        return True
-    return {**current, "now": None} != {**view, "now": None}
 
 
 def _error_line(error: BaseException) -> str:
@@ -447,21 +441,16 @@ def _error_line(error: BaseException) -> str:
     return _clip(f"{type(error).__name__}: {text}" if text else type(error).__name__, 300)
 
 
-def _last_health() -> dict:
-    """The `health` waiting_view.json holds: a failed tick leaves its error only there."""
-    try:
-        health = json.loads(_view_path().read_text(encoding="utf-8")).get("health")
-    except (OSError, ValueError, AttributeError):
-        return {}
-    return health if isinstance(health, dict) else {}
-
-
-def _health(state: dict, now: datetime, error: str | None, ticked: bool) -> dict:
+def _health(state: dict, now: datetime, error: str | None, ticked: bool, previous: dict | None) -> dict:
     """The view's `health`. Only a tick sets or clears `error` and `error_since`;
     any other view carries them over as they are, rows it couldn't build
     included (the next tick reports those). `error_kind` is "partial" for an
     error of a tick that ran, "failed" for one that didn't (`_report_tick_failure`)."""
-    last = _last_health()
+    if previous is None and (not ticked or error):
+        previous = state_paths.read_json_object(_view_path())
+    last = previous.get("health") if previous else None
+    if not isinstance(last, dict):
+        last = {}
     last_error = last.get("error") if isinstance(last.get("error"), str) else None
     last_since = last.get("error_since") if isinstance(last.get("error_since"), str) else None
     if not ticked:
@@ -614,7 +603,7 @@ class Omp:
         self.root = Path(configured) if configured else Path.home() / ".omp" / "agent"
         self.pins_path = self.root / "session-pins.json"
         self._pins: list[str] | None = None
-        self._transcripts: dict[str, Path] | None = None
+        self._transcripts: dict[str, str] | None = None
         self._replies: dict[tuple[str, float], str | None] = {}
 
     def pins(self) -> list[str]:
@@ -633,11 +622,9 @@ class Omp:
 
     def transcript(self, session: str) -> Path | None:
         if self._transcripts is None:
-            self._transcripts = {
-                path.stem.partition("_")[2]: path
-                for path in (self.root / "sessions").glob("*/*_*.jsonl")
-            }
-        return self._transcripts.get(session)
+            self._transcripts = dict(omp_sessions.session_files(self.root / "sessions"))
+        path = self._transcripts.get(session)
+        return Path(path) if path else None
 
     def last_reply(self, session: str, since: float) -> str | None:
         """The text of the session's last assistant message written at or after
@@ -1175,7 +1162,7 @@ def _valid_cached_pr(pr: object) -> bool:
     )
 
 
-def _valid_cached_session(entry: object) -> bool:
+def _valid_cached_session(entry: object, now: float) -> bool:
     return (
         isinstance(entry, dict) and isinstance(entry.get("path"), str)
         and type(entry.get("offset")) is int and entry["offset"] >= 0
@@ -1186,7 +1173,8 @@ def _valid_cached_session(entry: object) -> bool:
         # An entry from before links were kept is dropped, so its transcript is read again.
         and isinstance(entry.get("links"), list)
         and all(_valid_cached_link(link) for link in entry["links"])
-        and (entry.get("used_at") is None or _valid_time(entry["used_at"]))
+        # A row from before `used_at` counts from now.
+        and (entry.get("used_at") is None or _recent(entry["used_at"], now, PR_CACHE_KEPT_S))
     )
 
 
@@ -1197,24 +1185,13 @@ def _valid_cached_link(link: object) -> bool:
     )
 
 
-def _valid_cached_status(status: object) -> bool:
-    return isinstance(status, dict) and _valid_time(status.get("asked_at"))
-
-
-def _valid_time(text: object) -> bool:
+def _recent(text: object, now: float, kept_s: int) -> bool:
     if not isinstance(text, str):
         return False
     try:
-        _parse_time(text)
+        return now - _stamp(text) <= kept_s
     except BadInput:
         return False
-    return True
-
-
-def _recent(text: str | None, now: float) -> bool:
-    """Used within PR_CACHE_KEPT_S; a row from before `used_at` is stamped now."""
-    return text is None or now - _stamp(text) <= PR_CACHE_KEPT_S
-
 
 
 class PrCache:
@@ -1240,11 +1217,11 @@ class PrCache:
                 stamp = self.now.timestamp()
                 self.sessions = {
                     session: entry for session, entry in sessions.items()
-                    if _valid_cached_session(entry) and _recent(entry.get("used_at"), stamp)
+                    if _valid_cached_session(entry, stamp)
                 }
                 self.statuses = {
                     key: status for key, status in statuses.items()
-                    if _valid_cached_status(status) and _recent(status["asked_at"], stamp)
+                    if isinstance(status, dict) and _recent(status.get("asked_at"), stamp, PR_CACHE_KEPT_S)
                 }
                 unstamped = [entry for entry in self.sessions.values() if "used_at" not in entry]
                 for entry in unstamped:
@@ -4804,7 +4781,7 @@ def _sort_key(view: dict) -> tuple:
 def _build_view(
     state: dict, now: datetime, agents: Agents,
     only: str | None = None, omp: Omp | None = None, ticked: bool = False,
-    problems: list[str] = (),
+    problems: list[str] = (), previous: dict | None = None,
 ) -> dict:
     """`ticked`: a tick's view, which clears the error a failed tick left.
     `problems`: what went wrong in the tick beyond any one record."""
@@ -4855,7 +4832,7 @@ def _build_view(
         "menu_requests": _fresh_menu_requests(state, now),
         "rename_requests": _fresh_rename_requests(state, agents, now),
         "extension_panes": _extension_panes(state, agents, now),
-        "health": _health(state, now, "; ".join(errors) or None, ticked),
+        "health": _health(state, now, "; ".join(errors) or None, ticked, previous),
     }
 
 
@@ -6568,11 +6545,11 @@ class RecapCache:
         self.now = now or _now()
         self.sessions: dict[str, dict] = {}
         rows = state_paths.read_json_object(self.path).get("sessions")
+        stamp = self.now.timestamp()
         for session, row in (rows.items() if isinstance(rows, dict) else ()):
             if (
                 isinstance(row, dict) and isinstance(row.get("recap"), str)
-                and type(row.get("size")) is int and _valid_time(row.get("at"))
-                and self.now.timestamp() - _stamp(row["at"]) <= RECAP_KEPT_S
+                and type(row.get("size")) is int and _recent(row.get("at"), stamp, RECAP_KEPT_S)
             ):
                 self.sessions[session] = row
 
@@ -6792,7 +6769,7 @@ class LabelCache:
                 isinstance(row, dict) and type(row.get("size")) is int
                 and isinstance(row.get("labels"), list)
                 and all(isinstance(label, str) for label in row["labels"])
-                and _valid_time(row.get("at")) and stamp - _stamp(row["at"]) <= RECAP_KEPT_S
+                and _recent(row.get("at"), stamp, RECAP_KEPT_S)
             ):
                 self.sessions[session] = {**row, "labels": [label for label in row["labels"] if label in LABELS]}
 

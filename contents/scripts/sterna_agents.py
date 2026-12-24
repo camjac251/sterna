@@ -510,6 +510,7 @@ def _under_t3(pid: int) -> bool:
 
 # Process name → pids while a `_process_snapshot` is open, else None.
 _PROC_NAMES: dict[str, list[int]] | None = None
+_ROLLOUTS: dict[str, _RolloutIndex] | None = None
 
 
 def _process_names() -> dict[str, list[int]]:
@@ -526,13 +527,14 @@ def _process_names() -> dict[str, list[int]]:
 def _process_snapshot():
     """Answer every name lookup inside from one process-table scan; a
     sweep looks up several names, and each scan reads every process."""
-    global _PROC_NAMES
-    outer = _PROC_NAMES
+    global _PROC_NAMES, _ROLLOUTS
+    outer, outer_rollouts = _PROC_NAMES, _ROLLOUTS
     _PROC_NAMES = _process_names()
+    _ROLLOUTS = outer_rollouts if outer_rollouts is not None else {}
     try:
         yield
     finally:
-        _PROC_NAMES = outer
+        _PROC_NAMES, _ROLLOUTS = outer, outer_rollouts
 
 
 def _pgrep(name: str, services: bool = False) -> list[int]:
@@ -1372,8 +1374,45 @@ def _shell_resume_arg(pid: int, program: str, flag: str) -> str:
     return _flag_value(command, flag)
 
 
+class _RolloutIndex:
+    """One traversal per tool per sweep. Resume uses the first match, history the last."""
+
+    def __init__(self, tool: str):
+        self.files = omp_sessions.session_files(Path.home() / f".{tool}" / "agent" / "sessions")
+        self.paths: dict[str, str] = {}
+        self.duplicates: dict[str, str] = {}
+
+    def _advance(self, until: str | None = None) -> None:
+        for sid, path in self.files:
+            if sid in self.paths:
+                self.duplicates.setdefault(sid, self.paths[sid])
+            self.paths[sid] = path
+            if sid == until:
+                break
+
+    def first(self, session_id: str) -> str:
+        if session_id not in self.paths:
+            self._advance(session_id)
+        return self.duplicates.get(session_id) or self.paths.get(session_id, "")
+
+    def all(self) -> dict[str, str]:
+        self._advance()
+        return self.paths
+
+
+def _rollouts(tool: str) -> _RolloutIndex:
+    if _ROLLOUTS is None:
+        return _RolloutIndex(tool)
+    if tool not in _ROLLOUTS:
+        _ROLLOUTS[tool] = _RolloutIndex(tool)
+    return _ROLLOUTS[tool]
+
+
 def _rollout_named(session_id: str) -> str:
     """The root rollout whose file name ends in `_<session_id>.jsonl`."""
+    # Windows glob matches ids case-insensitively; the history keys are exact.
+    if _ROLLOUTS is not None and sys.platform != "win32":
+        return _rollouts("pi").first(session_id) or _rollouts("omp").first(session_id)
     for base in (Path.home() / ".pi" / "agent" / "sessions",
                  Path.home() / ".omp" / "agent" / "sessions"):
         for path in base.glob(f"*/*_{session_id}.jsonl"):
@@ -1650,7 +1689,7 @@ def _pi_info(
     rollout, direct = _open_jsonl_under(pid, "/.pi/agent/sessions/", "/.omp/agent/sessions/")
     if not direct and reported and (named := _rollout_named(reported)):
         rollout, direct = named, True
-    resume_id = next(
+    resume_id = "" if direct else next(
         (value for value in (_resume_arg(pid, flag) for flag in resume_flags) if value),
         "",
     ) or next(
@@ -1659,7 +1698,7 @@ def _pi_info(
         ) if value),
         "",
     )
-    if not direct and resume_id:
+    if resume_id:
         # A resumed session opens its rollout only after startup; until then
         # the argv names it, where the slug lookup would pick another session.
         if named := _rollout_named(resume_id):
@@ -2333,10 +2372,7 @@ def _backfill_history_recaps(history: list[dict]) -> None:
 
 def _omp_rollouts() -> dict[str, str]:
     """Map omp session ids to their transcript paths."""
-    return {
-        path.stem.rpartition("_")[2]: str(path)
-        for path in (Path.home() / ".omp" / "agent" / "sessions").glob("*/*_*.jsonl")
-    }
+    return _rollouts("omp").all()
 
 
 def _mtime_ms(path: str) -> int:

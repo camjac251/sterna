@@ -431,6 +431,33 @@ class FetchProperties(unittest.TestCase):
         self.assertEqual(result["primary"]["usedPercent"], used)
         self.assertEqual(result["cachedAt"], (NOW - dt.timedelta(seconds=age)).isoformat())
 
+    def test_denied_claim_shows_providers_discovered_while_claiming(self):
+        with isolated() as home:
+            cli = str(home / "cli")
+            now = dt.datetime.now(dt.timezone.utc)
+            claim = Path(fetch._state_file(fetch.FETCH_CLAIM_NAME))
+            claim.parent.mkdir(parents=True, exist_ok=True)
+            claim.write_text(json.dumps({fetch.OMP_DETECT_CLAIM: now.timestamp()}))
+            real_open = os.open
+
+            def open_after_refresh(path, *args, **kwargs):
+                if Path(path) == claim:
+                    fetch._usage_cache_write(
+                        fetch._usage_cache_scopes(cli, ["kilo"]),
+                        [usage("kilo", "a@example.com", 47, now)], now, {"providers": ["kilo"]},
+                    )
+                return real_open(path, *args, **kwargs)
+
+            output = io.StringIO()
+            with mock.patch.object(os, "open", side_effect=open_after_refresh), \
+                    mock.patch.object(fetch.shutil, "which", side_effect=lambda name: name if name == "omp" else None), \
+                    mock.patch.object(fetch.sys, "stdout", output):
+                fetch.main(["--cli-path", cli, "--usage-source", "omp", "--min-interval", "60"])
+            result = json.loads(output.getvalue())
+            self.assertTrue(result["sharedCache"])
+            self.assertEqual([p["id"] for p in result["detected"]], ["kilo"])
+            self.assertEqual([(p["id"], p["primary"]["usedPercent"]) for p in result["providers"]], [("kilo", 47)])
+
     @fixes("90bc34d", "6a7019b", "6b507e9")
     @property_settings
     @given(interval=st.integers(1, 100), elapsed=st.integers(1, 100), extra=st.integers(2, 100), suffix=WORD)
@@ -745,7 +772,7 @@ class BoundaryProperties(unittest.TestCase):
             response.read.side_effect = lambda limit: body[:limit]
             output = Output()
             request = io.StringIO(json.dumps({"url": "https://example.invalid", "timeout": 1}))
-            with mock.patch.object(fetch.urllib.request, "urlopen", return_value=response), mock.patch.object(fetch.sys, "stdin", request), mock.patch.object(fetch.sys, "stdout", output):
+            with mock.patch("urllib.request.urlopen", return_value=response), mock.patch.object(fetch.sys, "stdin", request), mock.patch.object(fetch.sys, "stdout", output):
                 self.assertEqual(fetch._http_worker(), expected)
             self.assertEqual(output.buffer.getvalue(), body if expected == 0 else b"")
 
@@ -1045,8 +1072,8 @@ class RemainingCoreProperties(unittest.TestCase):
                 ):
                     self.returncode = fetch._http_worker()
                 return output.buffer.getvalue(), b""
-        with mock.patch.object(fetch.subprocess, "Popen", side_effect=lambda *a, **k: Worker()), mock.patch.object(
-            fetch.urllib.request, "urlopen", side_effect=network
+        with mock.patch.object(fetch.subprocess, "Popen", side_effect=lambda *a, **k: Worker()), mock.patch(
+            "urllib.request.urlopen", side_effect=network
         ):
             answered, credits = fetch._fetch_claude_reset_credits(token, 1)
         self.assertTrue(answered)

@@ -56,8 +56,10 @@ _LINK = re.compile(
 _NARROW_LINK = re.compile(r"!?\[([^\]\n]+)\]\([^)\s]+\)")
 _CODE_SPAN = re.compile(r"(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)")
 _TICKS = re.compile(r"`+")
-# Where plain text may stop being plain: a code span, braces, a bar or a new line.
-_PLAIN_STOP = re.compile(r"[`{}|\n]")
+# Outside a short form, bars (including Markdown tables) are just text.
+_CODE = rf"\n(?={_FENCE_OPEN.pattern})|`"
+_BODY_TOKEN = re.compile(_CODE + r"|\{\{|\}\}")
+_SHORT_TOKEN = re.compile(_CODE + r"|\||\}\}")
 _BLOCK_START = re.compile(r"(?:[-*+>][ \t]|\d+[.)][ \t]|#{1,6}[ \t]|`{3,}|~{3,})")
 
 
@@ -139,25 +141,23 @@ def _code_span_end(text: str, i: int) -> int:
     return i + len(ticks) if closing is None else closing.end()
 
 
-def _fence_end(text: str, start: int) -> int | None:
-    """Where a fenced code block opening at `start` ends, or None when none opens there."""
+def _fence_end(text: str, start: int) -> int:
+    """Past the fenced code block opening at `start`."""
     def line_end(at: int) -> int:
         end = text.find("\n", at)
         return len(text) if end == -1 else end
 
-    opening = _FENCE_OPEN.match(text, start, line_end(start))
-    if opening is None:
-        return None
-    fence = opening.group(1)
+    fence = _FENCE_OPEN.match(text, start).group(1)
     at = line_end(start) + 1
     while at < len(text):
-        close = _FENCE_CLOSE.fullmatch(text[at:line_end(at)])
-        if close and len(close.group(2)) >= len(fence) and close.group(2)[0] == fence[0]:
+        end = line_end(at)
+        close = _FENCE_CLOSE.fullmatch(text, at, end)
+        if close and close.group(2).startswith(fence):
             # A long form may close right after its fence: those braces stay outside the code.
             if close.group(3):
-                return at + len(close.group(1)) + len(close.group(2))
-            return min(line_end(at) + 1, len(text))
-        at = line_end(at) + 1
+                return close.end(2)
+            return end  # The newline may introduce another fence.
+        at = end + 1
     return len(text)
 
 
@@ -176,33 +176,37 @@ def _parse(text: str) -> list:
         else:
             segments.append(chunk)
 
-    i = 0
+    # Keep code and intervening prose in one slice until a stretch delimiter.
+    start = 0
+    i = _fence_end(text, 0) if _FENCE_OPEN.match(text) else 0
     while i < len(text):
         frame = stack[-1] if stack else None
         in_short = frame is not None and frame.stretch.long is None
-
-        if i == 0 or text[i - 1] == "\n":
-            fence_stop = _fence_end(text, i)
-            if fence_stop is not None:
-                write(text[i:fence_stop])
-                i = fence_stop
-                continue
-        if text[i] == "`":
-            stop = _code_span_end(text, i)
-            write(text[i:stop])
-            i = stop
+        token = (_SHORT_TOKEN if in_short else _BODY_TOKEN).search(text, i)
+        if token is None:
+            break
+        i = token.start()
+        if text[i] == "\n":
+            i = _fence_end(text, i + 1)
             continue
-        if text.startswith("{{", i) and not in_short:
+        if text[i] == "`":
+            i = _code_span_end(text, i)
+            continue
+        if frame is None and text[i] == "}":
+            i += 2
+            continue
+        if start < i:
+            write(text[start:i])
+        start = i = token.end()
+        if token[0] == "{{":
             stretch = _Stretch()
             (frame.stretch.long if frame is not None else root).append(stretch)
             stack.append(_Frame(stretch, parent=frame))
-            i += 2
             continue
-        if in_short and text[i] == "|":
+        if token[0] == "|":
             _open_long(frame, root)
-            i += 1
             continue
-        if frame is not None and text.startswith("}}", i):
+        if token[0] == "}}":
             if in_short and _is_bare_long(frame.stretch.short):
                 written = frame.stretch.short
                 frame.stretch.short = ""
@@ -210,7 +214,6 @@ def _parse(text: str) -> list:
                 frame.stretch.long.append(written)
             stretch, lead = frame.stretch, frame.lead
             stack.pop()
-            i += 2
             # An empty long form has nothing to open: its short form is plain text.
             if stretch.long is not None and all(
                     isinstance(part, str) and part.strip() == "" for part in stretch.long):
@@ -218,15 +221,8 @@ def _parse(text: str) -> list:
                 write(stretch.short if lead is None else lead[0] + lead[1])
                 continue
             stretch.is_closed = True
-            continue
-        # A run of plain text goes in whole; a new line goes alone, so the next line can open a fence.
-        if text[i] == "\n":
-            stop = i + 1
-        else:
-            found = _PLAIN_STOP.search(text, i + 1)
-            stop = len(text) if found is None else found.start()
-        write(text[i:stop])
-        i = stop
+    if start < len(text):
+        write(text[start:])
     # A reply cut off inside a stretch: its long form is drawn open, so it needs its borrowed words.
     for frame in stack:
         if frame.lead is not None and frame.stretch.long is not None:

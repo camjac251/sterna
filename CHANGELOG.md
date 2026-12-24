@@ -27,6 +27,7 @@
 
 ### Fixes
 
+- Usage charts load faster from saved readings.
 - The sidebar shows known agents as soon as it opens, without waiting for a refresh.
 - New omp sessions show their title and first recap without a tab switch.
 - Stop wait asks for confirmation in the sidebar header without blocking the terminal.
