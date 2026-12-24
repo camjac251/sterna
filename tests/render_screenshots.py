@@ -18,9 +18,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "film"))
+from demo_models import CLAUDE_MODEL, CODEX_MODEL  # noqa: E402
+
 NOW = datetime(2026, 9, 29, 14, 0, tzinfo=timezone.utc)
 NOW_MS = int(NOW.timestamp() * 1000)
 
@@ -59,14 +63,14 @@ def fixture():
     ]
     agents = []
     for i, (folder, title, provider, state, model) in enumerate([
-        ("atlas", "Review cache invalidation", "codex", "working", "gpt-6.1-sol"),
-        ("atlas", "Polish settings layout", "claude", "idle", "claude-sonnet-5"),
-        ("harbor", "Trace upload retries", "omp", "working", "claude-opus-5-5"),
-        ("harbor", "Review query timeout", "codex", "blocked", "gpt-6.1-sol"),
-        ("harbor", "Check export permissions", "claude", "idle", "claude-sonnet-5"),
-        ("beacon", "Fix runner shutdown", "omp", "working", "gpt-6.1-sol"),
-        ("beacon", "Review webhook errors", "claude", "blocked", "claude-sonnet-5"),
-        ("beacon", "Improve log grouping", "codex", "working", "gpt-6.1-sol"),
+        ("atlas", "Review cache invalidation", "codex", "working", CODEX_MODEL),
+        ("atlas", "Polish settings layout", "claude", "idle", CLAUDE_MODEL),
+        ("harbor", "Trace upload retries", "omp", "working", CLAUDE_MODEL),
+        ("harbor", "Review query timeout", "codex", "blocked", CODEX_MODEL),
+        ("harbor", "Check export permissions", "claude", "idle", CLAUDE_MODEL),
+        ("beacon", "Fix runner shutdown", "omp", "working", CODEX_MODEL),
+        ("beacon", "Review webhook errors", "claude", "blocked", CLAUDE_MODEL),
+        ("beacon", "Improve log grouping", "codex", "working", CODEX_MODEL),
     ]):
         session_id = f"00000000-0000-4000-8000-{i + 1:012d}"
         agents.append({"provider": provider, "sessionId": session_id,

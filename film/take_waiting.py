@@ -3,20 +3,20 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Films the waiting take for docs/waiting.mp4 and docs/waiting.gif, from the waits people set most:
-the agent babysits a pull request, checks a migration once it finishes, and repeats a check daily
-after a rollout; you put a task off for when you have time. Then the Waiting tab, Snooze, a review
-landing on the PR (the agent fixes it while parked, and the PR comes back ready to merge), and the
-migration finishing, which reopens its closed session so the agent can report.
+"""Films the waiting take for docs/waiting.mp4 and docs/waiting.gif: three agents each wait on an
+event nobody can time. One babysits a pull request, one checks a migration once it finishes, one
+repeats a check daily after a rollout. Their tabs close or park, the Waiting tab shows what each
+waits for, a review lands on the PR (the parked agent fixes it, and the PR comes back ready to
+merge), and the migration finishing reopens its closed session so the agent can report.
 
-It runs take_tern.py's world (scratch HOME, private Tern daemon, stand-in agents, fixture
-agents.json) plus four real omps with the omp extension, each resumed from a transcript this script
+It runs take_tern.py's world (scratch HOME, private Tern daemon, fixture agents.json)
+with three real omps and the omp extension, each resumed from a transcript this script
 writes. Their model is a scripted stand-in served from this process: it answers each line the take
 types, calls the `waitingfor` tool as an agent would, and answers the prompts waits send. A fake
 `gh` serves the pull request and a fake `billing-migrate` the migration, so nothing reaches the
 network. Time skips ("an hour later") move the sessions' records into the past under the CLI's lock.
 
-    uv run film/take_waiting.py [WORK]   (default /tmp/sterna-film-waiting)
+    headless-gui -- uv run film/take_waiting.py [WORK]   (default /tmp/sterna-film-waiting)
     uv run film/compose.py waiting [WORK]
 
 Needs Tern, omp and a Wayland session (headless-gui keeps the window off your desktop).
@@ -33,70 +33,78 @@ import sys
 import textwrap
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import take_tern as base  # noqa: E402
+from scripted_model import Model, user_text  # noqa: E402
 
 OMP = shutil.which("omp")
 CLI = [base.PYTHON, str(base.SCRIPTS / "sterna_waiting.py")]
 ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
 
 
-def omp_session(sid: str, folder: str, title: str, model: str, ask: str, answer: str) -> dict:
-    return {"id": sid, "folder": folder, "title": title, "provider": "omp", "model": model, "state": "idle",
-            "ago": 5, "turns": [("user", "text", ask), ("assistant", "text", answer)]}
+def omp_session(sid: str, folder: str, title: str, ask: str, answer: str, recap: str) -> dict:
+    return {"id": sid, "folder": folder, "title": title, "provider": "omp", "model": base.CLAUDE_MODEL, "state": "idle",
+            "ago": 5, "turns": [("user", "text", ask), ("assistant", "text", answer)], "recap": recap}
 
 
 PR_SESSION = omp_session(
-    "019a4b21-6c3e-7d14-9b2a-5e8f1c3a7d20", "harbor", "Fix upload retry backoff", "claude-opus-5-5",
+    "019a4b21-6c3e-7d14-9b2a-5e8f1c3a7d20", "harbor", "Fix upload retry backoff",
     "Fix the upload retry backoff and open a pull request.",
-    "Opened PR #42 with the backoff fix. CI is running, and coderabbit usually reviews within the hour.")
+    "Opened PR #42 with the backoff fix. CI is running, and CodeRabbit usually reviews within the hour.",
+    "PR #42 fixes the retry delay for uploads. Check the review and CI results here.")
 JOB_SESSION = omp_session(
-    "019a4b22-1d5f-7a20-8c3b-6f9e2d4b8e21", "harbor", "Migrate billing tables", "claude-sonnet-5",
+    "019a4b22-1d5f-7a20-8c3b-6f9e2d4b8e21", "harbor", "Migrate billing tables",
     "Start the billing table migration on staging.",
-    "Started `billing-migrate` on staging. It copies 14 tables and takes about 40 minutes.")
+    "Started `billing-migrate` on staging. It copies 14 tables and takes about 40 minutes. "
+    "[Migration log](https://staging.example.com/billing/log)",
+    "Check the staging copy of all 14 billing tables against the source before the cutover.")
 ROLLOUT_SESSION = omp_session(
-    "019a4b23-8e2a-7b31-9d4c-7a0f3e5c9f22", "beacon", "Roll out 2.4", "claude-opus-5-5",
+    "019a4b23-8e2a-7b31-9d4c-7a0f3e5c9f22", "beacon", "Roll out 2.4",
     "Roll 2.4 out to the whole fleet.",
-    "2.4 is on all 40 hosts. Error rate and latency look normal so far.")
-LATER_SESSION = omp_session(
-    "019a4b24-3f6b-7c42-ae5d-8b1a4f6d0a23", "beacon", "Rework log grouping", "claude-sonnet-5",
-    "How much work is it to group the logs by request instead of by host?",
-    "About a day: the grouping, the filters and the tests all change. Worth doing on a quiet afternoon.")
-SESSIONS = [PR_SESSION, JOB_SESSION, ROLLOUT_SESSION, LATER_SESSION]
+    "2.4 is on all 40 hosts. Error rate and latency look normal so far.",
+    "Watch error rates and latency across the fleet after rolling out 2.4.")
+SESSIONS = [PR_SESSION, JOB_SESSION, ROLLOUT_SESSION]
 
 # The strip above the focused omp's composer, and the session card floating over its pane.
 STRIP = r"sf-dock[^>]*>div\.sf\.sf-col\.gap-none>div\.sf\.sf-row\.sf-act\.gap-sm\.al-center$"
 # The strip's close verdict, the badge at its right end.
 BADGE = STRIP[:-1] + r">.*sf-badge[^>]*$"
-CARD = r"section\.tn-pane\.tn-float-card\.pip[.a-z-]*$"
+CARD = r"section\.tn-pane\.tn-float-card[^>]*\.pip-focus[^>]*$"
+GLANCE_CLOSE = r"pip-glance[^>]*>header\.tn-head>button[^>]*\.tn-close$"
+# The window's tab bar, and the dashboard's own tabs (Usage, Agents, Waiting, History) once it is drawn.
+TABS = r"nav#tabbar>div\.tb-in>div\.tb-tabs\.kit-tabs$"
+DASHBOARD = r"div\.sf\.sf-el\.cb-fill>div\.sf\.sf-tabs\.kit-tabs$"
+# How long before Tern's tree lists a pane gone the window may already draw it gone: the 0.2 s
+# poll, `tern ls` and a frame.
+PARK_LAG = 0.5
 
 # The lines typed into each session, in its own words.
 PR_LINE = "babysit it until it's merged"
-JOB_LINE = "it takes about 40 minutes. check it when it's done and report back, I'm closing this"
+JOB_LINE = "check the migration when it finishes and report back. I'm closing this"
 ROLLOUT_LINE = "check the fleet every day for a week"
-LATER_LINE = "/wait later rework the grouping when I have a quiet afternoon"
 
-HEAD, FIXED = "3f2a9c1" + "0" * 33, "b4e91c2" + "0" * 33
+HEAD, FIXED = "3f2a9c1e7b4d8a20c6e95f1b3d7a4c8e2f6b9d05", "b4e91c27d3a6f0e8b5c1d9a4e7f2b6c03a8d5e91"
 
 # The scripted model: the line it answers (a substring of the latest user text), then its turn: a
-# tool call and the words after the call's result, or only words.
+# tool call and the words after the call's result, or only words. A call that parks says its words
+# first: the pane leaves its tab as soon as the call returns.
 SCRIPT = [
-    (PR_LINE, {"action": "babysit_pr", "number": 42, "note": "Ship the upload backoff fix", "park_after": True},
-     "Babysitting PR #42. When a review lands I'll fix what's real and push. Once it's green and reviewed, "
+    (PR_LINE, {"action": "babysit_pr", "number": 42, "note": "Ship the upload backoff fix", "park": True},
+     "I'll babysit PR #42. When a review lands I'll fix what's real and push. Once it's green and reviewed, "
      "it's back on you to merge. Parking this session."),
     ("A review landed on", None,
-     "coderabbit flagged two things on 3f2a9c1:\n\n"
+     "CodeRabbit flagged two things on 3f2a9c1:\n\n"
      "1. The jitter could push the delay below zero. Real: it's clamped at zero now.\n"
      "2. Nothing tested the retry cap. Added a test.\n\n"
      "Pushed b4e91c2 and resolved both threads."),
     (JOB_LINE, {"action": "add", "kind": "command", "argv": ["billing-migrate", "status", "current"],
-                "predicate": "stdout_regex:^finished", "interval": "5m", "label": "Billing migration finished",
+                "predicate": "stdout_regex:^finished", "interval": "5m", "label": "Migration finished",
                 "expect_hit": "finished: 14 tables, 2,301,442 rows\n", "expect_miss": "running: table 9 of 14\n",
                 "control_argv": ["billing-migrate", "status", "last"],
-                "note": "Report on the billing migration once it finishes",
+                "note": "Report on the migration",
                 "prompt": "The billing migration finished. Read `billing-migrate log`, compare the row counts "
                           "with the source, and report."},
      "Set. Code runs `billing-migrate status current` every 5 minutes, no tokens; last week's finished run "
@@ -106,10 +114,10 @@ SCRIPT = [
      "The migration finished in 41 minutes: 14 tables, 2.3M rows, no errors. Row counts match the source "
      "on every table. Nothing left to do."),
     (ROLLOUT_LINE, {"action": "add", "kind": "repeat", "every": "1d", "for": "1w", "label": "Fleet check after 2.4",
-                    "note": "Watch the fleet for a week after the 2.4 rollout",
+                    "note": "Watch the fleet after the 2.4 rollout",
                     "prompt": "Daily check after the 2.4 rollout: compare the fleet's error rate and p95 latency "
-                              "with last week, and report anything off.", "park_after": True},
-     "Done: I'll check the fleet once a day for a week, then stop. Parking this session."),
+                              "with last week, and report anything off.", "park": True},
+     "I'll check the fleet once a day for a week, then stop. Parking this session."),
 ]
 
 # acme/harbor#42 as the PR poller reads it, by stage: open with CI running; reviewed with two open
@@ -138,79 +146,15 @@ def pr_answer(stage: str) -> dict:
         "state": "MERGED" if stage == "merged" else "OPEN", "headRefOid": head, "baseRefName": "main",
         "mergeStateStatus": "CLEAN" if resolved else "BLOCKED",
         "mergedAt": "2026-11-15T12:00:00Z" if stage == "merged" else None, "closedAt": None,
-        "mergeCommit": {"oid": "9" * 40} if stage == "merged" else None, "author": {"login": "me"},
-        "baseRef": {"target": {"oid": "e" * 40}}, "comments": {"nodes": []}, "reviews": {"nodes": reviews},
+        "mergeCommit": {"oid": "9c4e1a7b2d8f5e3a0b6c9d1e4f7a2b5c8d0e3f61"} if stage == "merged" else None, "author": {"login": "me"},
+        "baseRef": {"target": {"oid": "e17b3d9a5c2f8e4b0a6d1c7f3e9b5a2d8c4f0e63"}}, "comments": {"nodes": []}, "reviews": {"nodes": reviews},
         "reviewThreads": {"pageInfo": {"hasPreviousPage": False, "startCursor": None}, "nodes": threads},
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
             "pageInfo": {"hasNextPage": False, "endCursor": None},
-            "nodes": [{"name": "test", "status": "COMPLETED" if done else "IN_PROGRESS",
+            "nodes": [{"name": name, "status": "COMPLETED" if done else "IN_PROGRESS",
                        "conclusion": "SUCCESS" if done else None, "isRequired": True,
-                       "checkSuite": {"app": {"slug": "github-actions"}}}]}}}}]},
+                       "checkSuite": {"app": {"slug": "github-actions"}}} for name in ("test", "lint")]}}}}]},
     }}}}
-
-
-class Model(http.server.BaseHTTPRequestHandler):
-    """The scripted stand-in for Anthropic's Messages API that the film's omps talk to."""
-    take: "WaitingTake"
-
-    def log_message(self, *_):
-        pass
-
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        if self.path.endswith("count_tokens"):
-            return self.reply_json({"input_tokens": 100})
-        blocks, stop = self.take.turn(body.get("messages") or [])
-        if not body.get("stream"):
-            return self.reply_json({"id": "msg_film", "type": "message", "role": "assistant", "model": body.get("model"),
-                                    "content": blocks, "stop_reason": stop, "usage": {"input_tokens": 10, "output_tokens": 5}})
-        self.send_response(200)
-        self.send_header("content-type", "text/event-stream")
-        self.end_headers()
-
-        def event(name, data):
-            self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
-            self.wfile.flush()
-
-        event("message_start", {"type": "message_start", "message": {
-            "id": "msg_film", "type": "message", "role": "assistant", "model": body.get("model"), "content": [],
-            "stop_reason": None, "usage": {"input_tokens": 10, "output_tokens": 1}}})
-        time.sleep(0.8)
-        for i, block in enumerate(blocks):
-            if block["type"] == "text":
-                event("content_block_start", {"type": "content_block_start", "index": i,
-                                              "content_block": {"type": "text", "text": ""}})
-                # A few words at a time, as a model writes.
-                for word in re.findall(r"\S+\s*", block["text"]):
-                    event("content_block_delta", {"type": "content_block_delta", "index": i,
-                                                  "delta": {"type": "text_delta", "text": word}})
-                    time.sleep(0.035)
-            else:
-                if i:
-                    time.sleep(2.5)  # The words before a call stay readable a moment.
-                event("content_block_start", {"type": "content_block_start", "index": i, "content_block": {
-                    "type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}})
-                event("content_block_delta", {"type": "content_block_delta", "index": i, "delta": {
-                    "type": "input_json_delta", "partial_json": json.dumps(block["input"])}})
-            event("content_block_stop", {"type": "content_block_stop", "index": i})
-        event("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
-                                "usage": {"output_tokens": 5}})
-        event("message_stop", {"type": "message_stop"})
-
-    def reply_json(self, data):
-        out = json.dumps(data).encode()
-        self.send_response(200)
-        self.send_header("content-type", "application/json")
-        self.send_header("content-length", str(len(out)))
-        self.end_headers()
-        self.wfile.write(out)
-
-
-def user_text(message: dict) -> str:
-    content = message.get("content")
-    if isinstance(content, str):
-        return content
-    return "\n".join(c.get("text", "") for c in content or [] if c.get("type") == "text")
 
 
 class WaitingTake(base.Take):
@@ -219,46 +163,32 @@ class WaitingTake(base.Take):
     size = (900, 690)
     font = 16
 
-    def prepare(self):
-        super().prepare()
+    def prepare_clients(self):
         if not OMP:
             sys.exit("omp isn't on PATH")
         self.stage = "open"
+        self.closed_records: dict[str, dict] = {}
+        self.holds: list[tuple[float, float]] = []
         self.model_log = open(self.work / "model.log", "a")
-        Model.take = self
+        Model.turn = staticmethod(self.turn)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-        self.omp_home = self.home / ".omp/agent"
-        (self.omp_home / "extensions").mkdir(parents=True)
-        (self.omp_home / "extensions/sterna-waitingfor.ts").symlink_to(base.REPO / "omp-extension/waitingfor.ts")
-        # Past omp's first-run setup; tools run without asking, as most people set them.
-        (self.omp_home / "config.yml").write_text("setupVersion: 3\ntools:\n  approvalMode: yolo\n")
-        # Every Anthropic model goes to the scripted stand-in.
-        (self.omp_home / "models.yml").write_text(
-            f"providers:\n  anthropic:\n    baseUrl: http://127.0.0.1:{self.server.server_address[1]}\n    apiKey: film\n")
+        # Tools run without asking, as most people set them.
+        self.omp_profile(self.server.server_address[1], "tools:\n  approvalMode: yolo\n")
         for s in SESSIONS:
             self.write_transcript(s)
         self.write_tools()
 
     def write_tools(self):
-        """`omp-film`, a real omp in the film's HOME; the restore shell's `omp`, which runs it for
-        the film's omp sessions; and the fake `gh` and `billing-migrate`."""
+        """Run omp against the scripted model, with local gh and billing-migrate commands."""
         omp = self.bin / "omp-film"
         omp.write_text(textwrap.dedent(f"""\
             #!/bin/sh
             exec env HOME={shlex.quote(str(self.home))} XDG_STATE_HOME={shlex.quote(str(self.state))} \\
               PATH={shlex.quote(self.env["PATH"])} {shlex.quote(OMP)} "$@"
             """))
-        ids = "|".join(s["id"] for s in SESSIONS)
-        restore = self.work / "agents/omp"
-        restore.write_text(textwrap.dedent(f"""\
-            #!/bin/sh
-            # film/take_waiting.py: the film's omp sessions reopen as real omps, the rest as stand-ins.
-            for a in "$@"; do id="$a"; done
-            case "$id" in {ids}) exec {shlex.quote(str(omp))} --resume "$id" ;; esac
-            exec {base.PYTHON} {shlex.quote(str(base.TAKE))} --pane {shlex.quote(str(self.work))} "$id" --resumed
-            """))
+        (self.work / "agents/omp").symlink_to(omp)
         self.stage_file = self.work / "pr-stage"
         self.stage_file.write_text("open")
         for stage in STAGES:
@@ -301,7 +231,7 @@ class WaitingTake(base.Take):
             # film/take_waiting.py: the staging migration, finished once the take says so.
             [ "$2" = last ] || [ -e {shlex.quote(str(self.migration_done))} ] && echo "finished: 14 tables, 2,301,442 rows" || echo "running: table 9 of 14"
             """))
-        for f in (omp, restore, gh, migrate):
+        for f in (omp, gh, migrate):
             f.chmod(0o755)
 
     def set_stage(self, stage: str):
@@ -320,60 +250,25 @@ class WaitingTake(base.Take):
         self.model_log.write(json.dumps({"result": bool(result), "text": user_text(last)[-160:]}) + "\n")
         self.model_log.flush()
         if result:
-            # toolu_film_<step>, then toolu_film_<step>_park when the step parks after its words.
-            step, *park = result["tool_use_id"].removeprefix("toolu_film_").split("_")
-            call, words = SCRIPT[int(step)][1], SCRIPT[int(step)][2]
-            if park:
-                return [{"type": "text", "text": "Parked."}], "end_turn"
-            if call.get("park_after"):
-                return [{"type": "text", "text": words},
-                        {"type": "tool_use", "id": f"toolu_film_{step}_park", "name": "waitingfor",
-                         "input": {"action": "park"}}], "tool_use"
-            return [{"type": "text", "text": words}], "end_turn"
+            step = int(result["tool_use_id"].removeprefix("toolu_film_"))
+            call, words = SCRIPT[step][1:]
+            return [{"type": "text", "text": "Parked." if call.get("park") else words}], "end_turn"
         text = user_text(last)
+        if "</composer-prediction>" in text:
+            return [{"type": "text", "text": "NO_PREDICTION"}], "end_turn"
         for i, (line, call, words) in enumerate(SCRIPT):
             if line in text:
                 if call:
-                    tool = {k: v for k, v in call.items() if k != "park_after"}
-                    return [{"type": "tool_use", "id": f"toolu_film_{i}", "name": "waitingfor", "input": tool}], "tool_use"
+                    tool = {"type": "tool_use", "id": f"toolu_film_{i}", "name": "waitingfor", "input": call}
+                    return [*([{"type": "text", "text": words}] if call.get("park") else []), tool], "tool_use"
                 if line == "A review landed on":
+                    if self.stage == "fixed":
+                        return [{"type": "text", "text": "CodeRabbit approved b4e91c2. Both threads are resolved, "
+                                                         "and CI is green. Ready for you to merge."}], "end_turn"
                     # The agent pushes its fix: a new head, green, reviewed again, threads resolved.
                     threading.Timer(1.5, self.set_stage, ("fixed",)).start()
                 return [{"type": "text", "text": words}], "end_turn"
         return [{"type": "text", "text": "OK."}], "end_turn"
-
-    def write_transcript(self, s: dict) -> Path:
-        """An omp session file holding `turns`, as omp writes one, so `omp --resume` shows them."""
-        cwd = self.home / "code" / s["folder"]
-        cwd.mkdir(parents=True, exist_ok=True)
-        start = datetime.now(timezone.utc) - timedelta(minutes=s["ago"] + 2)
-        stamp = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.") + f"{d.microsecond // 1000:03d}Z"  # noqa: E731
-        folder = self.omp_home / "sessions" / ("-" + str(cwd.relative_to(self.home)).replace("/", "-"))
-        folder.mkdir(parents=True, exist_ok=True)
-        lines = [
-            {"type": "title", "v": 1, "title": s["title"], "source": "auto", "updatedAt": stamp(start), "pad": ""},
-            {"type": "session", "version": 3, "id": s["id"], "timestamp": stamp(start), "cwd": str(cwd)},
-            {"type": "model_change", "id": "m0", "parentId": None, "timestamp": stamp(start),
-             "model": f"anthropic/{s['model']}", "resolvedModelIsFallback": False},
-        ]
-        parent = "m0"
-        for i, (role, _kind, text) in enumerate(s["turns"]):
-            at = start + timedelta(seconds=40 * (i + 1))
-            message = {"role": role, "content": [{"type": "text", "text": text}], "timestamp": int(at.timestamp() * 1000)}
-            if role == "user":
-                message["attribution"] = "user"
-            else:
-                message.update(api="anthropic-messages", provider="anthropic", model=s["model"], stopReason="stop",
-                               usage={"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0})
-            lines.append({"type": "message", "id": f"t{i}", "parentId": parent, "timestamp": stamp(at), "message": message})
-            parent = f"t{i}"
-        path = folder / f"{start.strftime('%Y-%m-%dT%H-%M-%S')}-{start.microsecond // 1000:03d}Z_{s['id']}.jsonl"
-        compact = lambda line: json.dumps(line, separators=(",", ":"), ensure_ascii=False)  # noqa: E731
-        # omp pads the title line to 256 bytes so it can rewrite it in place; a header without it is malformed.
-        title = compact(lines[0])
-        lines[0]["pad"] = " " * (255 - len(title.encode()))
-        path.write_text("".join(compact(line) + "\n" for line in lines))
-        return path
 
     def build_workspace(self):
         """A tab for each omp session."""
@@ -406,8 +301,8 @@ class WaitingTake(base.Take):
         raise RuntimeError(f"omp didn't start for {ids}")
 
     def pane_processes(self) -> dict[str, tuple[int, int]]:
-        """The stand-ins, as take_tern finds them, and each real omp by the session it resumed."""
-        found = super().pane_processes()
+        """Identify real omp sessions by the ID passed to --resume."""
+        found = {}
         ids = {s["id"] for s in SESSIONS}
         for proc in Path("/proc").iterdir():
             if not proc.name.isdigit():
@@ -418,7 +313,7 @@ class WaitingTake(base.Take):
             except OSError:
                 continue
             sid = next((a for a in argv if a in ids), None)
-            if sid is None or "--resume" not in argv or "--pane" in argv or Path(argv[0]).name in ("env", "sh"):
+            if sid is None or "--resume" not in argv or Path(argv[0]).name in ("env", "sh"):
                 continue
             env = dict(e.decode().split("=", 1) for e in environ if b"=" in e)
             # A restore runs through Tern's own shell, whose environment can drop the socket path.
@@ -441,23 +336,42 @@ class WaitingTake(base.Take):
     def tick(self):
         subprocess.run([*CLI, "tick"], env=self.env, capture_output=True, text=True)
 
-    def age(self, session: str, minutes: int):
-        """Moves the session's record and its omp extension's last word `minutes` into the past:
-        what was set an hour ago reads so, a check due within the hour is due now, and a closed
-        session's extension has been gone long enough to reopen it."""
+    def skip(self, minutes: int, closed: dict):
+        """The clock jumps `minutes` ahead for the whole fixture: every session's waits and events,
+        and every agent's start and activity, move that far into the past, so all ages agree, and
+        what was due within those minutes is due now; later times (a snooze's end, a repeat's next
+        run) keep their date. The `closed` session's extension has been gone that long too, long
+        enough to reopen it."""
+        jump = timedelta(minutes=minutes)
+        horizon = datetime.now().astimezone() + jump
+
         def shift(value):
             if isinstance(value, dict):
                 return {k: shift(v) for k, v in value.items()}
             if isinstance(value, list):
                 return [shift(v) for v in value]
             if isinstance(value, str) and ISO.match(value):
-                return (datetime.fromisoformat(value) - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+                at = datetime.fromisoformat(value)
+                if at.astimezone() < horizon:
+                    return (at - jump).isoformat(timespec="seconds")
             return value
 
         def change(state):
-            state["sessions"][session] = shift(state["sessions"][session])
-            if session in state["extensions"]:
-                state["extensions"][session] = shift(state["extensions"][session])
+            state["sessions"] = shift(state["sessions"])
+            if closed["id"] in state["extensions"]:
+                state["extensions"][closed["id"]] = shift(state["extensions"][closed["id"]])
+        ms = minutes * 60000
+        with self.world_lock:
+            for r in self.world["agents"] + list(self.closed_records.values()):
+                r["startedAt"] -= ms
+                r["stateChangedAt"] -= ms
+                for turn in r["recent"]:
+                    turn["ts"] -= ms
+            for r in self.world["history"]:
+                r["lastSeenAt"] -= ms
+                for turn in r["recent"]:
+                    turn["ts"] -= ms
+            self.save_world()
         self.rewrite(change)
 
     def poke(self, session: str):
@@ -473,7 +387,9 @@ class WaitingTake(base.Take):
     def poke_while(self, session: str, done, seconds: float):
         """Pokes the session every second and a half until `done()` or `seconds` pass."""
         end = time.monotonic() + seconds
-        while time.monotonic() < end and not done():
+        while not done():
+            if time.monotonic() >= end:
+                raise RuntimeError(f"PR did not advance at stage {self.stage}: {self.waits(session)}")
             self.poke(session)
             time.sleep(1.5)
 
@@ -481,34 +397,66 @@ class WaitingTake(base.Take):
         state = json.loads((self.state_dir / "waiting.json").read_text())
         return (state["sessions"].get(session) or {}).get("waits") or []
 
-    def wait_state(self, session: str, until: str) -> str | None:
+    def wait_state(self, session: str, until: str | None = None) -> str | None:
         return next((w["state"] for w in self.waits(session) if (w.get("condition") or {}).get("until") == until), None)
 
     def close_session(self, s: dict):
         """Closes the session's pane with Tern's key; the fixture then lists it as closed, as the
-        scanner would."""
+        scanner would, and keeps its record for the reopen."""
         self.event("key", keys=["Ctrl", "Shift", "W"])
         time.sleep(0.3)
         self.tern("close", str(self.blocks_of[s["id"]]))
         with self.world_lock:
+            self.closed_records[s["id"]] = next(r for r in self.world["agents"] if r["sessionId"] == s["id"])
             self.world["agents"] = [r for r in self.world["agents"] if r["sessionId"] != s["id"]]
             self.world["history"].append(self.history_record({**s, "closedBy": "exit", "ago": 0}))
             self.save_world()
 
-    def reopened(self, s: dict, seconds: float = 40) -> bool:
-        """After Tern reopened the closed session in a new tab: it runs again, in that pane."""
+    def reopened(self, s: dict, seconds: float = 40):
+        """After Tern reopened the closed session in a new tab: it runs again, in that pane, still
+        started when it first was."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             self.panes = self.pane_processes()
             if s["id"] in self.panes:
+                pid, pane = self.panes[s["id"]]
                 with self.world_lock:
                     self.world["history"] = [r for r in self.world["history"] if r["sessionId"] != s["id"]]
-                    self.world["agents"].append(self.live_record({**s, "ago": 0}))
+                    self.world["agents"].append({**self.closed_records.pop(s["id"]), "pid": pid, "ternPane": pane,
+                                                 "ancestorPids": base.process_chain(pid)[1:],
+                                                 "stateChangedAt": int(time.time() * 1000)})
                     self.save_world()
-                return True
+                return
             self.tick()
             time.sleep(0.5)
-        return False
+        raise RuntimeError(f"Tern did not reopen {s['title']}")
+
+    def until(self, done, seconds: float, what: str):
+        end = time.monotonic() + seconds
+        while not done():
+            if time.monotonic() >= end:
+                raise RuntimeError(f"timed out: {what}")
+            time.sleep(0.2)
+
+    def shown_blocks(self) -> set[int]:
+        """The blocks of the tabs the window shows; a parked or snoozed pane is not among them."""
+        tree = json.loads(self.tern("ls", "--json"))
+        return {b["id"] for s in tree["sessions"] if s.get("shown") for t in s["tabs"] for b in t["blocks"]}
+
+    def parked(self, s: dict, seconds: float = 20):
+        """Waits until Tern has taken the session's pane off its tab."""
+        self.until(lambda: self.blocks_of[s["id"]] not in self.shown_blocks(), seconds, f"{s['title']} parked")
+
+    def hold(self, back: float = 0):
+        """From `back` seconds ago until `release`, the film keeps its last frame before: a jump
+        cut over an in-between state, such as an empty window before a tab opens."""
+        self.held = self.now() - back * 1000
+
+    def release(self):
+        self.holds.append((self.held, self.now()))
+
+    def layout_has(self, pattern: str) -> bool:
+        return any(e["visible"] and e["rect"][2] > 0 and re.search(pattern, e["path"]) for e in self.layout())
 
     # Filming.
 
@@ -530,203 +478,221 @@ class WaitingTake(base.Take):
         self.key("Enter", "Enter")
         time.sleep(after)
 
+    def click_control(self, pattern: str):
+        x, y, w, h = self.wait_shown(pattern)
+        self.glide(x + w / 2, y + h / 2)
+        self.click()
+
+    def closable_badge(self) -> list[float] | None:
+        """The strip's badge once it says closing is safe, in green."""
+        for e in self.layout():
+            if e["visible"] and e["rect"][2] > 0 and re.search(BADGE, e["path"]):
+                r, g, _ = map(int, re.findall(r"\d+", e["color"])[:3])
+                if g > r + 60:
+                    return e["rect"]
+        return None
+
+    def around(self, rect, width: float) -> tuple[float, float, float, float]:
+        """A shot `width` wide centered on `rect`, in the explainer stage's 5:4: a wider one would
+        show the whole window's height and the monitor's stand under it."""
+        x, y, w, h = rect
+        height = width * 0.8
+        return (x + w / 2 - width / 2, y + h / 2 - height / 2, width, height)
+
     def film(self):
         self.tern("focus", str(self.blocks_of[PR_SESSION["id"]]))
         time.sleep(2.0)
         self.filming = True
         shooter = threading.Thread(target=self.shoot)
         shooter.start()
+        pr_id, job_id = PR_SESSION["id"], JOB_SESSION["id"]
         try:
             self.cut(scene="wide", wait=False)
-            self.chapter("Sessions pile up", body="A session waits on a review, a job or a free afternoon, "
-                         "so you leave it open. The tabs multiply, and every switch back starts with "
-                         "working out what it was for.")
-            time.sleep(6.0)
-            self.chapter("Set sessions aside", body="Say why in one sentence. Code watches what the "
-                         "session waits for and follows up on time, so you can close the tab.",
-                         then=["You come back to the reason and what happened since.",
-                               "Code does the watching, on a timer or a check, without tokens."])
-            time.sleep(6.5)
+            self.chapter("Agents wait a lot", body="On a review, a 40-minute job, a rollout. Until now you "
+                         "left the tab open and kept checking.")
+            time.sleep(0.8)
+            self.mark(self.find(TABS))
+            time.sleep(3.2)
+            self.mark()
+            self.chapter("Set sessions aside", body="Now the agent waits for the event itself. Close the tab "
+                         "and it comes back, or leave it open and it carries on.")
+            self.cut()
+            time.sleep(1.6)
 
             pr = {"dot": 0, "step": "Babysit a pull request", "title": "The agent just opened PR #42.",
-                  "body": "Review, CI and the merge will take hours. You don't want to keep checking.",
+                  "body": "The review could land in ten minutes or in three hours.",
                   "say": PR_LINE}
             self.chapter(**pr)
-            self.cut()
             time.sleep(3.0)
-            self.ask(PR_SESSION, PR_LINE, 1.5)
-            self.chapter(**pr, then=["The agent sets a babysit on the PR and parks the session.",
-                                     "Code polls GitHub. No tokens are spent while it waits."])
-            time.sleep(6.0)
+            self.ask(PR_SESSION, PR_LINE, 0)
+            # The agent answers before its parking call: the bullets come with its words.
+            time.sleep(1.5)
+            self.chapter(**pr, then=["It parks the session and watches GitHub, no tokens spent.",
+                                     "When a review lands, it picks the work back up."])
+            # The next chapter starts as Tern takes the parked pane off its tab.
+            self.parked(PR_SESSION)
 
             job = {"dot": 1, "step": "Wait for a job", "title": "A migration runs for 40 minutes.",
-                   "body": "You want its result, not the session open in front of you.", "say": JOB_LINE}
+                   "body": "Maybe longer. You want the result, not a tab to keep an eye on.", "say": JOB_LINE}
             self.chapter(**job)
-            time.sleep(3.5)
-            self.ask(JOB_SESSION, JOB_LINE, 5.0)
-            self.chapter(**job, then=["The agent writes a check that passes when the job is done."])
-            time.sleep(2.5)
-            try:
-                badge = self.wait_shown(BADGE, 3.0)
-            except RuntimeError:
-                print("no strip badge on screen; ringing the strip", file=sys.stderr)
-                badge = self.wait_shown(STRIP)
-            self.mark(badge)
-            self.chapter(**job, then=["The agent writes a check that passes when the job is done.",
-                                      "The strip's badge always says whether closing is safe."])
+            time.sleep(3.0)
+            self.ask(JOB_SESSION, JOB_LINE, 0)
+            self.until(lambda: self.waits(job_id), 15, "migration check set")
+            wrote = ["The agent writes a check that passes when the job is done."]
+            self.chapter(**job, then=wrote)
+            time.sleep(3.0)
+            self.until(self.closable_badge, 10, "closable badge")
+            self.mark(self.closable_badge())
+            self.chapter(**job, then=[*wrote, "The strip's badge says it's safe to close."])
             time.sleep(4.0)
             self.mark()
-            self.chapter(**job, then=["The agent writes a check that passes when the job is done.",
-                                      "The strip's badge always says whether closing is safe.",
-                                      "You close the session. It reopens when the check passes."])
+            self.chapter(**job, then=[*wrote, "The strip's badge says it's safe to close.",
+                                      "Close it. Tern reopens it when the check passes."])
             time.sleep(1.5)
             self.close_session(JOB_SESSION)
-            time.sleep(3.0)
+            time.sleep(1.5)
 
             rollout = {"dot": 2, "step": "Check on a schedule", "title": "A rollout needs a daily look.",
-                       "body": "Every day for a week, and then it should stop by itself.", "say": ROLLOUT_LINE}
+                       "body": "Every day for a week, then it should stop by itself.", "say": ROLLOUT_LINE}
             self.chapter(**rollout)
             time.sleep(3.0)
-            self.ask(ROLLOUT_SESSION, ROLLOUT_LINE, 5.0)
-            self.chapter(**rollout, then=["A daily repeat sends the agent its prompt once a day.",
-                                          "After seven runs it ends."])
-            time.sleep(5.0)
-
-            later = {"dot": 3, "step": "When you have time", "title": "A big task for a quiet afternoon.",
-                     "body": "Nothing to watch, only a note on why you'll come back.",
-                     "say_label": "You type", "say": LATER_LINE}
-            self.chapter(**later)
-            time.sleep(3.0)
-            self.ask(LATER_SESSION, LATER_LINE, 2.5)
+            self.ask(ROLLOUT_SESSION, ROLLOUT_LINE, 0)
+            time.sleep(1.5)
+            self.chapter(**rollout, then=["It parks and wakes once a day to check.",
+                                          "After a week the checks stop."])
+            # The rollout parks the window's last tab: the film holds its last frame from the park
+            # over the empty window until the Waiting tab, opened in its place, is drawn.
+            self.parked(ROLLOUT_SESSION)
+            self.hold(PARK_LAG)
             self.command("waiting", "Ctrl", "Alt", "W")
-            # The dashboard opens as the tab's right half, too narrow at the film's window size;
-            # zoomed, it has the window, as Tern's zoom key would give it.
-            time.sleep(0.8)
-            self.ctl("zoom")
-            self.chapter(**later, then=["The Waiting tab groups every session by who has the next step."])
-            time.sleep(5.0)
-            self.chapter(**later, then=["The Waiting tab groups every session by who has the next step.",
-                                        "Not today? Snooze session hides it until the time you pick."])
-            for _ in range(4):
-                self.key("ArrowDown", "↓")
-                time.sleep(0.3)
-            self.key("F4", "F4")
-            time.sleep(1.8)
-            for _ in range(4):
-                self.key("ArrowDown", "↓")
-                time.sleep(0.25)
-            self.key("Enter", "Enter")
-            time.sleep(1.4)
-            self.key("Enter", "Enter")
-            # Snoozed, it leaves no tab; the Waiting tab comes right back for the PR.
-            time.sleep(1.0)
+            self.wait_shown(DASHBOARD)
+            time.sleep(0.5)
+            self.release()
+            self.chapter("Three tabs gone, three agents waiting.",
+                         body="On GitHub, on a job, on a timer. The Waiting tab shows what each one waits for.")
+            time.sleep(4.5)
+
+            # An hour later: the film cuts from the rows as they were to the rows aged an hour.
+            self.hold()
+            self.skip(60, JOB_SESSION)
 
             review = {"dot": 0, "step": "Babysit a pull request", "title": "An hour later, a review lands.",
-                      "body": "Two open threads on PR #42. The session is still parked."}
+                      "body": "Nobody was watching. The session was still parked."}
             self.chapter(**review)
-            self.command("waiting", "Ctrl", "Alt", "W")
-            time.sleep(2.5)
+            time.sleep(1.5)
+            self.release()
+            time.sleep(1.0)
             self.set_stage("reviewed")
-            self.age(PR_SESSION["id"], 60)
-            fixed = ["The babysit sends its fix prompt to the parked session.",
-                     "The agent pushes a fix and resolves the threads."]
+            fixed = ["The parked agent gets the review and fixes it.",
+                     "It pushes and resolves both threads."]
             self.chapter(**review, then=fixed)
-            self.poke_while(PR_SESSION["id"], lambda: self.stage == "fixed", 12)
+            self.poke_while(pr_id, lambda: self.stage == "fixed", 12)
             time.sleep(3.0)
-            self.poke_while(PR_SESSION["id"], lambda: self.wait_state(PR_SESSION["id"], "ready") in ("fired", "done"), 20)
-            self.chapter(**review, then=[*fixed, "Checks green, reviewed, no open threads: it's back on you."])
-            for _ in range(8):
-                self.key("ArrowUp", "↑")
-                time.sleep(0.1)
+            self.poke_while(pr_id, lambda: self.wait_state(pr_id, "ready") in ("fired", "done"), 20)
+            self.chapter(**review, then=[*fixed, "Green and reviewed: now it's your turn to merge."])
+            # The row's details tell what happened while it was parked, without the babysit's long
+            # prompts the conversation holds.
+            self.key("Home", "Home")
+            time.sleep(0.8)
             self.key("Space", "Space")
-            time.sleep(4.5)
-            self.key("Space", "Space")
-            time.sleep(0.4)
-            self.key("Enter", "Enter")
             time.sleep(5.0)
 
             # You merge on GitHub; the last step of the babysat chain sees it and closes the PR out.
             self.chapter(dot=0, step="Babysit a pull request", title="You merge it on GitHub.",
                          body="The babysit's last step sees the merge and tells you. The agent never merges.")
             self.set_stage("merged")
-            self.poke_while(PR_SESSION["id"], lambda: self.wait_state(PR_SESSION["id"], "merged") in ("fired", "done"), 15)
+            self.poke_while(pr_id, lambda: self.wait_state(pr_id, "merged") in ("fired", "done"), 15)
             time.sleep(4.5)
 
             self.chapter(dot=1, step="Wait for a job", title="Meanwhile, the migration finished.",
                          then=["Tern reopens the closed session in a new tab.",
                                "The agent reads the log and reports."])
-            reported = self.model_log.tell()
+            self.cut()
+            # An open dashboard holds a resume back for 30 s. Closed, it leaves the window empty
+            # until the reopened tab opens: the film holds its last frame over that.
+            self.hold()
+            # Esc folds the row's details first, then closes the dashboard.
+            for _ in range(3):
+                if not self.layout_has(DASHBOARD):
+                    break
+                self.key("Escape", "Esc")
+                time.sleep(0.4)
+            self.until(lambda: not self.layout_has(DASHBOARD), 5, "dashboard closed")
             self.migration_done.write_text("")
-            self.age(JOB_SESSION["id"], 60)
-            self.reopened(JOB_SESSION, 40)
-            # Tern reopens it in a tab of its own without taking focus; here you click that tab.
-            if JOB_SESSION["id"] in self.panes:
-                time.sleep(1.0)
-                try:
-                    self.tern("focus", str(self.panes[JOB_SESSION["id"]][1]))
-                except RuntimeError as error:
-                    print(error, file=sys.stderr)
-            end = time.monotonic() + 30
-            while time.monotonic() < end and "billing migration finished" not in \
-                    (self.work / "model.log").read_text()[reported:].lower():
-                time.sleep(0.5)
+            self.poke(job_id)
+            self.reopened(JOB_SESSION)
+            # Tern opens it as a background tab; you switch to it.
+            self.tern("focus", str(self.panes[job_id][1]))
+            self.until(lambda: self.layout_has(r"sf-dock"), 15, "reopened omp drawn")
+            self.release()
+            self.until(lambda: self.wait_state(job_id) == "review", 30, f"migration report: {self.waits(job_id)}")
             time.sleep(4.0)
 
-            # What you see in a session you come back to: the strip, then the card, which opened
-            # by itself on focusing a session with a wait back on you.
-            back = {"dot": 4, "step": "Coming back"}
+            # The strip and the full session card.
+            back = {"dot": 3, "step": "Coming back"}
             strip = {**back, "title": "A strip above the composer.",
-                     "body": "Every set-aside session shows it while you work in it."}
+                     "body": "It says what the session waited for and what came back."}
             self.chapter(**strip)
-            self.mark(self.wait_shown(STRIP))
-            time.sleep(2.0)
-            self.chapter(**strip, then=["Your sentence first, then what it waits for and what came back.",
+            sx, sy, sw, sh = self.wait_shown(STRIP)
+            self.cut(self.around((sx, sy, sw, sh), sw + 40))
+            self.mark((sx, sy + 2, sw, sh - 4))
+            time.sleep(1.5)
+            self.chapter(**strip, then=["Your sentence first, then the wait and its result.",
                                         "Green when something came back, amber when it needs you."])
             time.sleep(5.5)
-            try:
-                x, y, w, h = self.wait_shown(CARD, 3.0)
-            except RuntimeError:
-                self.command("session_card", "Ctrl", "Alt", "I")
-                x, y, w, h = self.wait_shown(CARD)
+            self.mark()
             card = {**back, "title": "The session card.",
-                    "body": "It opens by itself when you come back to news, or with Ctrl+Alt+I."}
+                    "body": "Press Ctrl+Alt+I to read the report and the session recap."}
             self.chapter(**card)
-            # A float shows at its glance size until focused; focused, it grows to its content, as
-            # it does when you click into it to read it.
-            self.glide(x + w * 0.4, y + 14)
-            self.click()
-            tree = json.loads(self.tern("ls", "--json"))
-            floats = [b for s in tree["sessions"] if s.get("shown") for t in s["tabs"] if t.get("shown")
-                      for b in t["blocks"] if b.get("pip")]
-            if floats:
-                self.tern("focus", str(floats[0]["id"]))
-            else:
-                print("no floating block to focus:", self.blocks(), file=sys.stderr)
-            time.sleep(0.8)
+            self.cut()
+            self.command("session_card", "Ctrl", "Alt", "I")
             x, y, w, h = self.wait_shown(CARD)
-            self.mark((x, y, w, h))
+            time.sleep(0.4)
+            x, y, w, h = self.find(CARD)
             # The window is drawn almost 1:1, so the camera only needs to come a little closer.
             cw, ch = max(w + 100, self.size[0] * 0.7), max(h + 80, self.size[1] * 0.7)
             cx = min(max(0, x + w / 2 - cw / 2), self.size[0] - cw)
             cy = min(max(0, y + h / 2 - ch / 2), self.size[1] - ch)
             self.cut((round(cx), round(cy), round(cw), round(ch)))
-            time.sleep(1.0)
-            self.chapter(**card, then=["Why you left, and when.", "Every wait, and what each one saw.",
-                                       "What happened since, step by step.", "Seen, Snooze 1d, Stop and Close."])
-            time.sleep(7.5)
+            self.mark((x, y, w, h))
+            time.sleep(1.5)
+            self.chapter(**card, then=["Seen clears the result. Snooze 1d brings it back tomorrow.",
+                                       "Close session closes the pane. Close just dismisses the card."])
+            time.sleep(4.0)
+            # On to what happened since it was set aside: scrolled to its end, the card's top line
+            # is its note's heading, and the pointer leaves the text.
+            self.glide(x + w - 30, y + h * 0.5)
+            self.ctl("wheel", "0", "460")
+            self.glide(x + w - 30, y + h - 60)
+            self.event("hide", surface="desktop")
+            time.sleep(3.5)
             self.mark()
-
-            self.chapter("Set sessions aside", body="Ask the agent in your own words, or type /wait. "
-                         "Works in omp, best in Tern.")
+            self.click_control(r"pip-focus.*tn-close$")
+            # Closed, the card folds back to its glance, which would cover the conversation.
+            time.sleep(0.6)
+            if self.layout_has(GLANCE_CLOSE):
+                self.click_control(GLANCE_CLOSE)
+            self.chapter("Set sessions aside", body="Ask in your own words, or type /wait. Close the tab or "
+                         "leave it open: the agent carries on when the event arrives. Works in omp, best in Tern.")
             self.cut(scene="wide")
             time.sleep(3.5)
         finally:
             self.filming = False
             shooter.join()
-        self.write_timeline(layout="explainer", dots=5)
+        # The held stretches keep the frame before them.
+        self.frames = [f for f in self.frames if not any(a <= f["t"] < b for a, b in self.holds)]
+        self.write_timeline(layout="explainer", dots=4)
 
     def set_aside(self):
         """The film sets its sessions aside on camera."""
+
+    def start(self):
+        super().start()
+        # The parked sessions' deck peeks up at the bottom middle, over the strip, the dashboard's
+        # key legend and the key caps the film draws there; the film is not about it.
+        css = self.work / "film-waiting.css"
+        css.write_text("div.pk-pile { display: none !important; }\n")
+        self.ctl("css", "sterna-film-waiting", str(css))
 
     def stop(self):
         super().stop()

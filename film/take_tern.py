@@ -5,18 +5,19 @@
 # ///
 """Films the Tern take for docs/tern.mp4 and docs/tern.gif: this checkout's tern/ plugin in a real
 Tern window, on a private session daemon with a scratch HOME, so your windows, sessions, usage and
-Sterna state stay out of it. The window holds a made-up workspace whose panes run
-stand-in agents (this script's --pane mode); agents.json and usage_cache.json are fixtures it
-writes. A `python3` shim first on the daemon's PATH turns the plugin's /proc sweeps into a rewrite
-of the fixture and its usage fetches into cache reads. $SHELL runs History's restores with `omp`,
-`claude` and `codex` stand-ins first on PATH, so they reopen stand-ins, never a real agent. The
-window is shot about ten times a second; the frames, captions, key presses and camera framings go
+Sterna state stay out of it. Native omp, Claude Code and Codex clients resume fictional
+transcripts inside offline Bubblewrap sandboxes. Initial launches and History restores
+use the same isolated profiles. The blocked omp asks its question live: it sends its last prompt
+at launch to a scripted model inside its own sandbox (film/scripted_model.py), which answers with
+omp's ask tool. A python3 shim turns the plugin's /proc sweeps into fixture updates and its usage
+fetches into cache reads.
+The window is shot about ten times a second; frames, captions, key presses and camera framings go
 to WORK/timeline.json for film/compose.py.
 
-    uv run film/take_tern.py [WORK]     (default /tmp/sterna-film-tern)
+    headless-gui -- uv run film/take_tern.py [WORK]     (default /tmp/sterna-film-tern)
     uv run film/compose.py tern [WORK]
 
-Needs Tern and a Wayland session: it opens a Tern window on your desktop for about a minute.
+Needs Linux, Bubblewrap, Tern, omp, Claude Code and Codex.
 """
 
 import json
@@ -30,17 +31,19 @@ import sys
 import textwrap
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from demo_models import CLAUDE_MODEL, CODEX_MODEL
 
 REPO = Path(__file__).resolve().parent.parent
 TAKE = Path(__file__).resolve()
 SCRIPTS = REPO / "contents/scripts"
 PYTHON = shutil.which("python3") or "/usr/bin/python3"
-SIZE = (1500, 700)
+SIZE = (1500, 820)
 FONT = 14
 TRANSITION_MS = 1400
 PROVIDERS = ["claude", "codex", "zai", "opencodego", "openrouter", "kilo"]
-NAMES = {"claude": "Claude Code", "codex": "Codex", "omp": "omp"}
 # The widget bar: the plugin's widgets, then its status segment at the far end. No directory widget:
 # the working folder is the take's scratch folder, not a project's.
 WIDGETS = [{"id": "sterna/claude", "style": "ring"}, {"id": "sterna/claude-7d", "style": "graph"},
@@ -52,44 +55,52 @@ WIDGETS = [{"id": "sterna/claude", "style": "ring"}, {"id": "sterna/claude-7d", 
 # last messages as the peek shows them; `ago` is minutes since its state changed.
 SESSIONS = [
     {"id": "4f1c2a90-7d3e-4b51-9a0e-2c6d8e1f3a01", "folder": "atlas", "title": "Review cache invalidation",
-     "provider": "codex", "model": "gpt-6.1-sol", "state": "working", "ago": 3,
+     "provider": "codex", "model": CODEX_MODEL, "state": "working", "ago": 3,
      "turns": [("user", "text", "Check whether a failed cache refresh keeps the previous result."),
-               ("assistant", "text", "The previous value stays available while a refresh runs. Checking the failure path now."),
-               ("assistant", "tools", "Read src/cache/refresh.ts · Grep \"onRefreshError\"")]},
+               ("assistant", "text", "A dropped connection keeps the previous result. A `503` clears it. Both paths go through `refresh.ts`."),
+               ("user", "text", "Keep the old value in both cases. What about an empty cache?"),
+               ("assistant", "text", "With no previous value, the caller still gets the error. I'm checking both cases in `refresh.test.ts`.")]},
     {"id": "8b2e6d14-3c9a-4f07-b5d1-6e0a9c4b7f02", "folder": "atlas", "title": "Polish settings layout",
-     "provider": "claude", "model": "claude-sonnet-5", "state": "idle", "ago": 18,
+     "provider": "omp", "model": CLAUDE_MODEL, "state": "idle", "ago": 18,
+     "recap": "The switches now line up on a 12 px grid. Mia is reviewing the layout.",
      "turns": [("user", "text", "Tighten the spacing on the settings page and line up the switches."),
-               ("assistant", "text", "Done. Rows share one 12 px grid and every switch sits on the right edge. The page is 40 px shorter.")]},
-    {"id": "019a3e5c-6b7d-7f21-a8c4-3d5e7f9a1b03", "folder": "harbor", "title": "Trace upload retries",
-     "provider": "omp", "model": "claude-opus-5-5", "state": "working", "ago": 6,
+               ("assistant", "text", "The switches now share a column. Long labels wrap without moving the switch."),
+               ("user", "text", "How much space did we save on a small screen?"),
+               ("assistant", "text", "**40 px** at 390 px wide. The last row now fits without scrolling.\n\n"
+                "| Page height | Mobile | Desktop |\n| --- | ---: | ---: |\n| Before | 780 px | 620 px |\n| After | 740 px | 580 px |")]},
+    {"id": "019a3e5c-6b7d-7f21-a8c4-3d5e7f9a1b03", "folder": "harbor", "title": "Trace upload retries", "away": True,
+     "provider": "omp", "model": CLAUDE_MODEL, "state": "working", "ago": 6,
      "turns": [("user", "text", "Uploads over 50 MB retry forever on a flaky network. Find out why."),
                ("assistant", "text", "The retry loop resets its attempt counter after every partial success, so it never reaches the limit."),
                ("assistant", "tools", "Read src/upload/retry.ts · Ran the upload tests")]},
     {"id": "c3d9f2a7-1e4b-4c86-9f30-7a2b5d8e6c04", "folder": "harbor", "title": "Review query timeout",
-     "provider": "codex", "model": "gpt-6.1-sol", "state": "blocked", "ago": 9,
+     "provider": "claude", "model": CLAUDE_MODEL, "state": "blocked", "ago": 9,
      "turns": [("user", "text", "Reports time out after 30 s on large accounts. Review the query."),
                ("assistant", "text", "The report joins events without an index on account_id. Adding one means a migration on a 40 GB table."),
-               ("assistant", "text", "Run the migration now, or schedule it for tonight?")],
-     "options": ["Run it now", "Schedule it for tonight"]},
+               ("assistant", "text", "Run the migration now, or schedule it for tonight?")]},
     {"id": "5e7a1c3b-9d2f-4a68-8b14-0f6c3e9d2a05", "folder": "harbor", "title": "Check export permissions", "away": True,
-     "provider": "claude", "model": "claude-sonnet-5", "state": "idle", "ago": 41,
+     "provider": "claude", "model": CLAUDE_MODEL, "state": "idle", "ago": 41,
      "turns": [("user", "text", "Make sure viewers can't export billing data."),
                ("assistant", "text", "Viewers were blocked in the UI but not in the API. The export endpoint now checks the role too, with a test for each role.")]},
     {"id": "019a3f0d-2c4e-7b39-9e51-8f0a2c4d6e06", "folder": "beacon", "title": "Fix runner shutdown", "away": True,
-     "provider": "omp", "model": "gpt-6.1-sol", "state": "working", "ago": 2,
+     "provider": "omp", "model": CLAUDE_MODEL, "state": "working", "ago": 2,
      "turns": [("user", "text", "The runner hangs on SIGTERM when a job is mid-upload."),
                ("assistant", "text", "Shutdown waits on the upload, and the upload waits on a context nobody cancels. Wiring the shutdown context through."),
                ("assistant", "tools", "Edited src/runner/shutdown.go · Ran go test ./runner/...")]},
     {"id": "9a4c7e2f-5b1d-4e93-a6c8-1d3f5b7e9c07", "folder": "beacon", "title": "Review webhook errors",
-     "provider": "claude", "model": "claude-sonnet-5", "state": "blocked", "ago": 7,
+     "provider": "omp", "model": CLAUDE_MODEL, "state": "blocked", "ago": 7,
      "turns": [("user", "text", "Webhook deliveries fail with 401 since we rotated the signing secret."),
-               ("assistant", "text", "The verifier still reads the old secret from a config cache that only reloads on restart."),
-               ("assistant", "tools", "Read src/webhooks/verify.ts · Grep \"SIGNING_SECRET\""),
-               ("assistant", "text", "Should I reload the secret when it rotates, or read it on every request?")],
-     "options": ["Reload on rotation", "Read it on every request"],
-     "recap": "Webhooks fail since the secret rotation: the verifier caches the old secret. Waiting for a choice between reloading on rotation and reading per request."},
+               ("assistant", "text", "`verify.ts` reads the signing secret once at startup. The old key stays in memory until the worker restarts."),
+               ("user", "text", "Can we rotate it without restarting the workers?"),
+               ("assistant", "text", "Yes. **Reload on rotation** keeps verification local. Reading the key on every request adds a network call to each delivery.")],
+     "recap": "Webhooks fail since the secret rotation: the verifier caches the old secret. Waiting for a choice between reloading on rotation and reading per request.",
+     # The last exchange happens live and ends in omp's question picker.
+     "ask": {"i": "Choosing how the verifier gets new secrets", "questions": [{
+         "id": "rotation", "header": "Secret rotation", "question": "How should the verifier pick up a new signing secret?",
+         "options": [{"label": "Reload on rotation", "description": "Verification stays local. I'll wire up the rotation event."},
+                     {"label": "Read on every request", "description": "Nothing to wire up, but every delivery makes a network call."}]}]}},
     {"id": "e6b8d1f4-7a3c-4d25-b9e0-5c7a9e1b3d08", "folder": "beacon", "title": "Improve log grouping", "away": True,
-     "provider": "codex", "model": "gpt-6.1-sol", "state": "working", "ago": 4,
+     "provider": "omp", "model": CLAUDE_MODEL, "state": "working", "ago": 4,
      "turns": [("user", "text", "Group repeated errors in the log view by their stack trace."),
                ("assistant", "text", "Grouping by a hash of the top five frames. Writing tests for traces that differ only in line numbers.")]},
 ]
@@ -97,15 +108,15 @@ SESSIONS = [
 # restart: Tern brings its own sessions back after one, so the film shows no Restore all.
 HISTORY = [
     {"id": "d2f5a8c1-4b7e-4093-8c26-9e1b4d7a0c10", "folder": "atlas", "title": "Fix keyboard navigation",
-     "provider": "codex", "model": "gpt-6.1-sol", "closedBy": "exit", "ago": 6,
+     "provider": "omp", "model": CLAUDE_MODEL, "closedBy": "exit", "ago": 6,
      "turns": [("user", "text", "Keep the selection on the same session when the list changes."),
                ("assistant", "text", "Selection now follows the session, not the row index. Two tests cover a list that reorders under it.")]},
     {"id": "7c0e3b6a-2d9f-4e51-a4b8-6f2c8e0a4d11", "folder": "harbor", "title": "Update API docs",
-     "provider": "claude", "model": "claude-sonnet-5", "closedBy": "exit", "ago": 190,
+     "provider": "claude", "model": CLAUDE_MODEL, "closedBy": "exit", "ago": 190,
      "turns": [("user", "text", "Document the new pagination parameters."),
                ("assistant", "text", "Added cursor and limit to the reference, with an example for each endpoint.")]},
     {"id": "019a3d12-4f6a-7c83-b2d9-5e1f3a7c9b14", "folder": "beacon", "title": "Tune alert thresholds",
-     "provider": "omp", "model": "gpt-6.1-sol", "closedBy": "exit", "ago": 310,
+     "provider": "omp", "model": CLAUDE_MODEL, "closedBy": "exit", "ago": 310,
      "turns": [("user", "text", "Alerts fire on every deploy. Tune the thresholds."),
                ("assistant", "text", "Error-rate alerts now wait five minutes after a deploy before they fire.")]},
 ]
@@ -116,10 +127,18 @@ WAITS = [
     ("Check export permissions", ["--kind", "command", "--argv", "true", "--label", "Staging deploy finished",
                                   "--note", "Re-run the export audit on staging once the deploy is out"]),
     ("Polish settings layout", ["--kind", "something", "--what", "Mia's design review",
-                                "--note", "Fix what Mia flags in the settings review"]),
+                                "--note", "Check the layout with Mia"]),
     ("Improve log grouping", ["--kind", "later", "--note", "Rework the grouping UI on a quiet afternoon"]),
 ]
 RESUME_PREFIXES = {"claude": ("claude", "--resume"), "codex": ("codex", "resume"), "omp": ("omp", "--resume")}
+# The scripted model's port on the loopback of a sandbox that has one.
+MODEL_PORT = 8765
+# omp inside its sandbox, given the session ID. A session with a film prompt starts the scripted
+# model beside it and sends the prompt at launch. One line: the launcher's template is dedented.
+OMP_ENTRY = (
+    'p=$HOME/.omp/agent/film-prompts/$1; [ -f "$p" ] || exec /app/omp --resume "$1"; '
+    f'python3 -I {shlex.quote(str(REPO / "film/scripted_model.py"))} {MODEL_PORT} "$p.json" /tmp/model.ready & '
+    'until [ -e /tmp/model.ready ]; do sleep 0.05; done; exec /app/omp --resume "$1" "$(cat "$p")"')
 
 
 def resume_command(provider: str, sid: str, cwd: str) -> str:
@@ -152,66 +171,14 @@ def refresh(work: Path) -> None:
     })
 
 
-# --pane: a stand-in agent's screen -------------------------------------------------------------------
-
-RESET, BOLD, DIM = "\x1b[0m", "\x1b[1m", "\x1b[2m"
-TINT = {"claude": "\x1b[38;5;173m", "codex": "\x1b[38;5;111m", "omp": "\x1b[38;5;141m"}
-SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-# Tern keeps a pane's terminal at the size it was opened with and reflows the grid to the pane, so a
-# line wider than the narrowest pane the take shows (a third of the window) would break mid-word.
-TEXT_COLS = 50
-
-
-def pane(work: Path, sid: str, resumed: bool) -> None:
-    """Draws one session as a terminal agent would: its last messages, then a spinner while it
-    works, its question while it waits for you, or a prompt while it is idle."""
-    session = json.loads((work / "sessions.json").read_text())[sid]
-    if resumed:
-        session = {**session, "state": "idle", "options": None}
-    tint = TINT.get(session["provider"], "")
-    since = time.time() - session["ago"] * 60
-    sys.stdout.write(f"\x1b]2;{session['title']}\x07")
-
-    def draw():
-        out = ["\x1b[?25l\x1b[H\x1b[2J\x1b[3J\n"]
-        head = f"{NAMES[session['provider']]} · {session['model']} · ~/code/{session['folder']}"
-        out.append(f"  {tint}{BOLD}✻{RESET} {DIM}{head}{RESET}\n")
-        if resumed:
-            out.append(f"  {DIM}Resumed {session['title']}{RESET}\n")
-        out.append("\n")
-        for role, kind, text in session["turns"]:
-            lines = textwrap.wrap(text, TEXT_COLS) or [""]
-            if role == "user":
-                mark, style = f"{BOLD}❯{RESET} ", BOLD
-            elif kind == "tools":
-                mark, style = f"{DIM}⎿{RESET} ", DIM
-            else:
-                mark, style = f"{tint}●{RESET} ", ""
-            out.append(f"  {mark}{style}{lines[0]}{RESET}\n")
-            out.extend(f"    {style}{line}{RESET}\n" for line in lines[1:])
-            out.append("\n")
-        for n, option in enumerate(session.get("options") or [], 1):
-            out.append(f"    {tint if n == 1 else DIM}{n}. {option}{RESET}\n")
-        if session["state"] == "working":
-            out.append("  ")
-        else:
-            rule = "─" * (TEXT_COLS + 2)
-            out.append(f"\n  {DIM}{rule}{RESET}\n  {BOLD}❯{RESET} \x1b[?25h")
-        sys.stdout.write("".join(out))
-        sys.stdout.flush()
-
-    draw()
-    tick = 0
-    while True:
-        if session["state"] == "working":
-            elapsed = int(time.time() - since)
-            sys.stdout.write(f"\r  {tint}{SPIN[tick % len(SPIN)]}{RESET} {DIM}Working · {elapsed // 60}m {elapsed % 60:02d}s{RESET}\x1b[K")
-            sys.stdout.flush()
-            tick += 1
-        time.sleep(0.1)
-
-
-# The take ------------------------------------------------------------------------------------------
+def process_chain(pid: int) -> list[int]:
+    """Include the scratch daemon so Sterna can match pane IDs to this window."""
+    chain = []
+    while pid > 1 and pid not in chain:
+        chain.append(pid)
+        status = Path(f"/proc/{pid}/status").read_text()
+        pid = int(re.search(r"^PPid:\s*(\d+)", status, re.M).group(1))
+    return chain
 
 
 class Take:
@@ -269,31 +236,22 @@ class Take:
             esac
             exec {PYTHON} "$@"
             """))
-        agent = textwrap.dedent(f"""\
-            #!/bin/sh
-            # film/take_tern.py: a restored session (`<agent> --resume <id>`) runs as a stand-in.
-            for a in "$@"; do id="$a"; done
-            exec {PYTHON} {shlex.quote(str(TAKE))} --pane {shlex.quote(str(self.work))} "$id" --resumed
-            """)
-        # Only the restore shell puts these on PATH.
+        # History runs the same client launchers through Tern's login shell.
         agents = self.work / "agents"
         agents.mkdir()
-        for name in ("omp", "claude", "codex"):
-            (agents / name).write_text(agent)
-        # Tern starts panes with your login HOME and PATH, whatever its daemon's are. A restore runs
-        # `$SHELL -ic '<resume command>'` in a new tab, so $SHELL puts the stand-ins first and reads
-        # no startup file that could find a real agent.
         shell = self.bin / "film-shell"
         shell.write_text(textwrap.dedent(f"""\
             #!/bin/sh
-            export HOME={shlex.quote(str(self.home))} PATH={shlex.quote(str(agents))}:/usr/bin:/bin PS1='\\W $ '
+            export HOME={shlex.quote(str(self.home))} PATH={shlex.quote(str(self.bin))}:{shlex.quote(str(agents))}:/usr/bin:/bin PS1='\\W $ '
             exec /bin/bash --norc --noprofile "$@"
             """))
-        for f in [*self.bin.iterdir(), *agents.iterdir()]:
+        for f in self.bin.iterdir():
             f.chmod(0o755)
+        (self.bin / "tern").symlink_to(shutil.which("tern"))
 
-        self.env = {k: v for k, v in os.environ.items()
-                    if not re.match(r"^(TERN_|PI_|OMP_|XDG_(DATA|STATE|CONFIG|CACHE)_HOME$|CODEX_HOME$|CLAUDE_CONFIG_DIR$|.*_API_KEY$)", k)}
+        self.env = {key: os.environ[key] for key in (
+            "PATH", "LANG", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"
+        ) if key in os.environ}
         runtime = Path(self.env.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
         if not self.env.get("WAYLAND_DISPLAY"):
             sockets = sorted(p.name for p in runtime.glob("wayland-[0-9]"))
@@ -307,24 +265,20 @@ class Take:
             TERN_DAEMON_SOCKET=str(self.daemon_sock), TERN_CONFIG_DIR=str(self.config),
         )
 
-        self.sessions = {}
-        for s in SESSIONS + HISTORY:
-            self.sessions[s["id"]] = {
-                **{k: s[k] for k in ("title", "provider", "model", "folder", "turns")},
-                "state": s.get("state", "idle"), "ago": s["ago"], "options": s.get("options"),
-            }
-        write_json(self.work / "sessions.json", self.sessions)
         self.write_logins()
         self.write_usage()
+        self.prepare_clients()
+        # The daemon can request its first sweep before the panes exist.
+        self.world = {"stateDir": str(self.state_dir), "agents": [], "history": []}
+        self.save_world()
 
         (self.config / "plugins").mkdir(parents=True)
         (self.config / "plugins/sterna.path").write_text(str(REPO / "tern"))
         # A blinking cursor would be on in one shot and off in the next.
         (self.config / "settings.json").write_text(json.dumps(
             {"theme": "Dark", "widgets": WIDGETS, "plugins_disabled": ["agents"], "new_tabs": "Home",
-             "cursor": {"blink": False}}, indent=1))
-        # Tern finds the stand-in `omp` through $SHELL and would offer, in a dialog on your desktop,
-        # to keep it up to date: this is its record of having asked.
+             "font_size": self.font, "ui_font_size": 13, "cursor": {"blink": False}}, indent=1))
+        # Do not offer to manage the installed omp during a recording.
         (self.config / "omp").mkdir()
         (self.config / "omp/state.json").write_text(json.dumps(
             {"managed": False, "checked": 0, "no_build": False, "offered": True}, indent=1))
@@ -332,7 +286,121 @@ class Take:
         (self.work / "film.css").write_text(
             "nav#tabbar button.tn-peers { display: none !important; }\n"
             "div#banners.tn-bn-stack, div#banners.tn-bn-stack > div.tn-bn { display: none !important; }\n"
-            ".tn-glow { display: none !important; }\n")
+            "div.toast { display: none !important; }\n"
+            ".tn-glow { display: none !important; }\n"
+            # Tern's own card for the omp question would cover the sidebar's header.
+            "div#needs.tn-nd { display: none !important; }\n")
+
+    def write_transcript(self, s: dict) -> Path:
+        """An omp session file holding `turns`, as omp writes one, so `omp --resume` shows them."""
+        cwd = self.home / "code" / s["folder"]
+        cwd.mkdir(parents=True, exist_ok=True)
+        start = datetime.now(timezone.utc) - timedelta(minutes=s["ago"], seconds=40 * len(s["turns"]))
+        stamp = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.") + f"{d.microsecond // 1000:03d}Z"  # noqa: E731
+        folder = self.omp_home / "sessions" / ("-" + str(cwd.relative_to(self.home)).replace("/", "-"))
+        folder.mkdir(parents=True, exist_ok=True)
+        lines = [
+            {"type": "title", "v": 1, "title": s["title"], "source": "auto", "updatedAt": stamp(start), "pad": ""},
+            {"type": "session", "version": 3, "id": s["id"], "timestamp": stamp(start), "cwd": str(cwd)},
+            {"type": "model_change", "id": "m0", "parentId": None, "timestamp": stamp(start),
+             "model": f"anthropic/{s['model']}", "resolvedModelIsFallback": False},
+        ]
+        parent = "m0"
+        for i, (role, _kind, text) in enumerate(s["turns"]):
+            at = start + timedelta(seconds=40 * (i + 1))
+            message = {"role": role, "content": [{"type": "text", "text": text}], "timestamp": int(at.timestamp() * 1000)}
+            if role == "user":
+                message["attribution"] = "user"
+            else:
+                message.update(api="anthropic-messages", provider="anthropic", model=s["model"], stopReason="stop",
+                               usage={"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0})
+            lines.append({"type": "message", "id": f"t{i}", "parentId": parent, "timestamp": stamp(at), "message": message})
+            parent = f"t{i}"
+        path = folder / f"{start.strftime('%Y-%m-%dT%H-%M-%S')}-{start.microsecond // 1000:03d}Z_{s['id']}.jsonl"
+        compact = lambda line: json.dumps(line, separators=(",", ":"), ensure_ascii=False)  # noqa: E731
+        # omp pads the title line to 256 bytes so it can rewrite it in place; a header without it is malformed.
+        title = compact(lines[0])
+        lines[0]["pad"] = " " * (255 - len(title.encode()))
+        path.write_text("".join(compact(line) + "\n" for line in lines))
+        return path
+
+    def prepare_clients(self):
+        import native_claude
+        import native_codex
+
+        (self.work / "panes").mkdir()
+        (self.work / "passwd").write_text(f"demo:x:{os.getuid()}:{os.getgid()}:Demo:{self.home}:/bin/bash\n")
+        (self.work / "group").write_text(f"demo:x:{os.getgid()}:\n")
+        self.prepare_omp()
+
+        for name, client in (("claude", native_claude), ("codex", native_codex)):
+            sessions = [s for s in SESSIONS + HISTORY if s["provider"] == name]
+            self.launcher(name, *client.prepare(self.home, sessions))
+
+    def omp_profile(self, model_port: int, config: str = ""):
+        """An omp home past first-run setup, with Sterna's extension and every Anthropic model
+        going to the scripted stand-in on `model_port`."""
+        self.omp_home = self.home / ".omp/agent"
+        extensions = self.omp_home / "extensions"
+        extensions.mkdir(parents=True)
+        # The same path inside the sandbox and out, so the dashboard's update check finds the extension.
+        (extensions / "sterna-waitingfor.ts").symlink_to(REPO / "omp-extension/waitingfor.ts")
+        # Quiet startup drops the welcome screen and its random tips.
+        (self.omp_home / "config.yml").write_text(
+            "setupVersion: 3\nstartup:\n  checkUpdate: false\n  quiet: true\nupdate:\n  auto: false\n" + config)
+        (self.omp_home / "models.yml").write_text(
+            f"providers:\n  anthropic:\n    baseUrl: http://127.0.0.1:{model_port}\n    apiKey: film\n")
+
+    def prepare_omp(self):
+        # Only a session with a film prompt starts the stand-in; the others never ask a model anything.
+        self.omp_profile(MODEL_PORT)
+        prompts = self.omp_home / "film-prompts"
+        prompts.mkdir()
+        for session in SESSIONS + HISTORY:
+            if session["provider"] != "omp":
+                continue
+            if "ask" not in session:
+                self.write_transcript(session)
+                continue
+            # omp sends the last prompt at launch; the stand-in answers with the last words and
+            # the ask tool, whose picker stays open.
+            (_, _, prompt), (_, _, words) = session["turns"][-2:]
+            self.write_transcript({**session, "turns": session["turns"][:-2]})
+            (prompts / session["id"]).write_text(prompt)
+            write_json(prompts / f"{session['id']}.json", [{"after": prompt, "stop": "tool_use", "blocks": [
+                {"type": "text", "text": words},
+                {"type": "tool_use", "id": "toolu_film_ask", "name": "ask", "input": session["ask"]}]}])
+        self.launcher("omp", {}, [shutil.which("omp")], entry=["/bin/sh", "-c", OMP_ENTRY, "sh"])
+
+    def launcher(self, name, overrides, prefix, entry=None):
+        """Expose only the fixture home, system binaries and the chosen CLI, never the login profile.
+        `entry` runs in the sandbox with the session ID appended; by default the CLI with `prefix`'s flags."""
+        if not prefix[0]:
+            sys.exit(f"{name} isn't on PATH")
+        home = str(self.home)
+        env = {"HOME": home, "XDG_STATE_HOME": str(self.state), "USER": "demo", "LOGNAME": "demo",
+               "PATH": "/app:/usr/bin", "SHELL": "/bin/bash", "LANG": "C.UTF-8",
+               "TERM": "xterm-256color", "COLORTERM": "truecolor", **overrides}
+        cmd = ["bwrap", "--die-with-parent", "--unshare-net", "--unshare-pid", "--clearenv",
+               "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64",
+               "--symlink", "usr/bin", "/bin", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+               "--bind", home, home, "--ro-bind", str(Path(prefix[0]).resolve()), f"/app/{name}",
+               "--ro-bind", str(self.work / "passwd"), "/etc/passwd", "--ro-bind", str(self.work / "group"), "/etc/group"]
+        if name == "omp":
+            for directory in ("omp-extension", "contents/scripts", "film"):
+                cmd.extend(["--ro-bind", str(REPO / directory), str(REPO / directory)])
+        for key, value in env.items():
+            cmd.extend(["--setenv", key, value])
+        script = self.work / "agents" / name
+        ids = "|".join(s["id"] for s in SESSIONS + HISTORY if s["provider"] == name)
+        script.write_text(textwrap.dedent(f"""\
+            #!/bin/sh
+            set -eu
+            case "${{2-}}" in {ids}) id=$2 ;; *) exit 2 ;; esac
+            echo "$$ $TERN_PANE" > {shlex.quote(str(self.work))}/panes/"$id"
+            exec {shlex.join(cmd)} --chdir "$PWD" --setenv TERN_PANE "$TERN_PANE" {shlex.join(entry or [f"/app/{name}", *prefix[1:]])} "$id"
+            """))
+        script.chmod(0o755)
 
     def write_logins(self):
         """Made-up logins for the film's providers: Sterna lists only the providers it detects."""
@@ -423,9 +491,13 @@ class Take:
             if self.sock.exists():
                 break
             time.sleep(0.25)
-        self.ctl("ready")
+        # The socket opens before the first shell and window are ready for input.
+        deadline = time.monotonic() + 20
+        while not (self.ctl("state").get("focused") or {}).get("prompt"):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The scratch shell did not reach its prompt")
+            time.sleep(0.1)
         self.ctl("resize", str(self.size[0]), str(self.size[1]))
-        self.ctl("font", str(self.font))
         self.ctl("css", "sterna-film", str(self.work / "film.css"))
         # Opaque, as the README's screenshots: glass lets your desktop through.
         self.ctl("style", "solid")
@@ -449,9 +521,6 @@ class Take:
         tree = json.loads(self.tern("ls", "--json"))
         return [b for s in tree["sessions"] for t in s["tabs"] for b in t["blocks"]]
 
-    def pane_command(self, sid: str) -> list[str]:
-        return [PYTHON, str(TAKE), "--pane", str(self.work), sid]
-
     def session_name(self) -> str:
         """The name of the session the window shows."""
         return next(s["name"] for s in json.loads(self.tern("ls", "--json"))["sessions"] if s.get("shown"))
@@ -459,12 +528,16 @@ class Take:
     def build_workspace(self):
         """A tab per project with a pane per session, sessions marked `away` in a second Tern
         session, then the fixture pointing at those panes."""
+        for folder, branch in (("atlas", "settings-grid"), ("beacon", "rotate-secret")):
+            subprocess.run(["git", "init", "-q", "-b", branch, str(self.home / "code" / folder)],
+                           env=self.env, check=True)
         first = [b["id"] for b in self.blocks()]
         tabs: dict[str, int] = {}
         away = 0
         for s in SESSIONS:
             cwd = str(self.home / "code" / s["folder"])
-            launch = ["--cwd", cwd, "--", *self.pane_command(s["id"])]
+            name, resume = RESUME_PREFIXES[s["provider"]]
+            launch = ["--cwd", cwd, "--", str(self.work / "agents" / name), resume, s["id"]]
             if s.get("away"):
                 if not away:
                     away = json.loads(self.tern("new", "session", "side work", "--json", *launch))["block"]
@@ -480,32 +553,40 @@ class Take:
             self.tern("close", str(block))
         self.tern("rename", self.session_name(), "Demo workspace")
         self.tabs = tabs
-        time.sleep(1.5)
-        self.panes = self.pane_processes()
+        self.panes = {}
+        self.wait_for_clients([s["id"] for s in SESSIONS])
+        # The blocked omp asks its question live; the film needs it up before it starts.
+        asking = next(s for s in SESSIONS if "ask" in s)
+        deadline = time.monotonic() + 30
+        while "Submit" not in self.tern("capture", str(self.panes[asking["id"]][1]), "--surfaces"):
+            if time.monotonic() > deadline:
+                raise RuntimeError("The blocked omp didn't ask its question")
+            time.sleep(0.25)
         with self.world_lock:
             self.world = {"stateDir": str(self.state_dir),
                           "agents": [self.live_record(s) for s in SESSIONS],
                           "history": [self.history_record(s) for s in HISTORY]}
             self.save_world()
 
-    def pane_processes(self) -> dict[str, tuple[int, int]]:
-        """Each stand-in's pid and the Tern block it runs in (TERN_PANE in its environment)."""
-        found = {}
-        for proc in Path("/proc").iterdir():
-            if not proc.name.isdigit():
-                continue
-            try:
-                argv = (proc / "cmdline").read_bytes().split(b"\0")
-                environ = (proc / "environ").read_bytes().split(b"\0")
-            except OSError:
-                continue
-            args = [a.decode() for a in argv if a]
-            if "--pane" not in args or str(self.work) not in args:
-                continue
-            env = dict(e.decode().split("=", 1) for e in environ if b"=" in e)
-            if env.get("TERN_PANE_SOCKET") == str(self.daemon_sock) and env.get("TERN_PANE", "").isdigit():
-                found[args[args.index("--pane") + 2]] = (int(proc.name), int(env["TERN_PANE"]))
-        return found
+    def wait_for_clients(self, ids):
+        """Wait for each native transcript, not merely the shell that launched it."""
+        expected = {s["id"]: " ".join(s["turns"][0][2].split()[:3]) for s in SESSIONS + HISTORY if s["id"] in ids}
+        deadline = time.monotonic() + 40
+        while expected:
+            for sid, words in list(expected.items()):
+                marker = self.work / "panes" / sid
+                fields = marker.read_text().split() if marker.exists() else []
+                if len(fields) != 2:  # the shell creates the file before it writes the line
+                    continue
+                pid, pane = map(int, fields)
+                text = self.tern("capture", str(pane), "--surfaces")
+                if words in " ".join(text.split()):
+                    self.panes[sid] = (pid, pane)
+                    del expected[sid]
+            if expected and time.monotonic() >= deadline:
+                raise RuntimeError(f"Native transcripts did not appear: {list(expected)}")
+            if expected:
+                time.sleep(0.25)
 
     def turns(self, s: dict, end_ms: int) -> list[dict]:
         n = len(s["turns"])
@@ -519,7 +600,8 @@ class Take:
         pid, pane = self.panes.get(s["id"], (0, 0))
         user = [t for t in s["turns"] if t[0] == "user"]
         return {
-            "provider": s["provider"], "sessionId": s["id"], "cwd": cwd, "pid": pid, "ancestorPids": [],
+            "provider": s["provider"], "sessionId": s["id"], "cwd": cwd, "pid": pid,
+            "ancestorPids": process_chain(pid)[1:],
             "host": "tern", "state": s["state"], "model": s["model"], "lastPrompt": user[-1][2] if user else "",
             "recent": self.turns(s, changed), "windowTitle": s["title"], "recap": s.get("recap", ""),
             "recapStale": False, "startedAt": changed - 1800000, "stateChangedAt": changed,
@@ -561,11 +643,7 @@ class Take:
 
     def restored(self, sids: list[str]):
         """After a restore from the History tab: those sessions run again, each in its new pane."""
-        for _ in range(60):
-            self.panes = self.pane_processes()
-            if all(sid in self.panes for sid in sids):
-                break
-            time.sleep(0.25)
+        self.wait_for_clients(sids)
         with self.world_lock:
             self.world["history"] = [r for r in self.world["history"] if r["sessionId"] not in sids]
             for s in HISTORY:
@@ -658,74 +736,133 @@ class Take:
                     raise
             time.sleep(0.1)
 
+    def dashboard(self) -> list[float]:
+        """The dashboard's bounds: it opens beside the focused pane, at whatever width that leaves,
+        and its placement runs on a timer after it opens, so it is read once it stops moving."""
+        pattern = r"div\.tv-cover>div\.sf-region\.sf-main[.a-z-]*$"
+        rect = self.wait_shown(pattern)
+        while True:
+            time.sleep(0.25)
+            settled, rect = rect, self.wait_shown(pattern)
+            if rect == settled:
+                return rect
+
+    def dashboard_top(self, height=440) -> tuple:
+        x, y, w, _ = self.dashboard()
+        return (x - 24, y - 10, w + 36, height)
+
     def film(self):
-        """The story: the widget bar, the agent list (filter, peek, jump), the sessions set aside,
-        usage, the settings dialog, then one closed session brought back from History."""
-        # Framings, in window pixels: the widget bar under the panes' lower part, the dashboard
-        # beside a tab's one pane (it opens as the right half) and the tab bar over the question
-        # the blocked session asks. The settings dialog, over the whole dashboard, gets the window.
-        status = (0, 410, 740, 270)
-        dash = (700, 40, 800, 430)
-        # The dashboard's lower part, where its status bar holds Settings.
-        dash_foot = (700, 270, 800, 430)
-        asked = (0, 0, 900, 370)
-        # The status bar's Settings segment, its only clickable one.
-        cog = r"sf-st-r>div\.sf\.sf-seg\.sf-act$"
+        """Read and switch sessions in the sidebar, then open, search and restore in the dashboard."""
         exited = min(HISTORY, key=lambda s: s["ago"])["id"]
 
-        self.tern("focus", str(self.tabs["atlas"]))
+        self.tern("focus", str(self.panes[SESSIONS[1]["id"]][1]))
         time.sleep(2.5)
         self.filming = True
         shooter = threading.Thread(target=self.shoot)
         shooter.start()
         try:
             self.cut(scene="wide", wait=False)
-            self.caption("Sterna for Tern", "Usage and agents, always in view.")
-            time.sleep(2.6)
+            self.caption("Session sidebar", "Keep your agents beside your work.")
+            time.sleep(1.1)
+            self.command("sidebar", "Ctrl", "Alt", "E")
+            self.wait_shown(r"button\.rail-row\.rail-selected$")
+            time.sleep(0.9)
+            self.cut((365, 40, 1135, 624))
+            time.sleep(1.6)
 
-            self.caption("Widget bar", "Who needs you, at a glance.")
-            self.cut(status)
-            time.sleep(2.0)
+            # The focused pane is the omp session waiting for design review.
+            self.caption("Session sidebar", "See what omp is waiting for.")
+            self.wait_shown(r"button\.rail-stop$")
+            self.cut((900, 35, 600, 295))
+            time.sleep(2.4)
 
-            self.caption("Agents", "One key lists every session.")
+            self.caption("Session sidebar", "Read the recap before you switch.")
+            rows = [e["rect"] for e in self.layout()
+                    if e["visible"] and re.search(r"button\.rail-row[^>]*$", e["path"])]
+            # The third row, in beacon, is the blocked webhook review.
+            x, y, w, h = rows[2]
+            self.cut((795, 245, 705, 380))
+            self.glide(x + w * 0.35, y + h / 2)
+            time.sleep(3.2)
+            self.caption("Session sidebar", "Click to jump to the question.")
+            self.click()
+            self.glide(940, 600, 300)
+            self.event("hide", surface="desktop")
+            if self.ctl("state")["focused"]["id"] != self.tabs["beacon"]:
+                raise RuntimeError("The sidebar did not focus the webhook review")
+            # The question's picker and, beside it, the sidebar's recap of the newly focused session.
+            self.cut((150, 35, 1350, 650))
+            time.sleep(3.6)
             self.cut()
-            self.command("agents", "Ctrl", "Alt", "A")
-            time.sleep(1.2)
+            self.command("sidebar", "Ctrl", "Alt", "E")
+            time.sleep(0.8)
+
+            self.caption("Widget bar", "Your limits, at a glance.")
+            widgets = sorted((e["rect"] for e in self.layout() if e["visible"]
+                              and re.search(r"div\.wg-row>div\.wg\.carded[.a-z-]*$", e["path"])), key=lambda r: r[0])
+            # Claude's usage ring leads; the agent counts are the fourth widget.
+            usage, agents = widgets[0], widgets[3]
+            # As wide as the widgets, as tall as the card's shape allows, resting on the window's bottom edge.
+            width = agents[0] + agents[2] + 160
+            self.cut((0, self.size[1] - 4 - 0.46 * width, width, 0.46 * width))
+            self.pointer = (usage[0] + 260, usage[1] - 80)
+            self.glide(usage[0] + usage[2] / 2, usage[1] + usage[3] / 2, 600)
+            time.sleep(2.2)
+            self.caption("Widget bar", "Who needs you, at a glance.")
+            self.glide(agents[0] + agents[2] / 2, agents[1] + agents[3] / 2, 500)
+            time.sleep(1.8)
+            self.caption("Agents", "Click for every session.")
+            self.click()
+            self.event("hide", surface="desktop")
+            # Pull back while the dashboard opens beside the pane, then frame it once it settles.
+            self.cut()
+            self.cut(self.dashboard_top())
+            time.sleep(1.4)
             self.caption("Agents", "Find any session by typing.")
-            self.cut(dash)
-            self.type("webhook")
+            self.type("timeout", 0.09)
             time.sleep(1.2)
             # With a query typed, Space is part of it; Esc clears the query and keeps the selection.
             self.caption("Agents", "Peek at where it left off.")
             self.key("Escape", "Esc")
             time.sleep(0.7)
             self.key("Space", "Space")
-            time.sleep(2.0)
-            self.caption("Agents", "Jump straight to it.")
+            selected = self.wait_shown(r"sf-list-slot>div\.sf\.sf-item\.sel$")
+            time.sleep(0.4)
+            said = [e["rect"] for e in self.layout() if e["visible"]
+                    and re.search(r"sf-scroll-view[^>]*>div\.sf\.sf-message[.a-z-]*$", e["path"])]
+            bottom = max(r[1] + r[3] for r in said)
+            x, _, w, _ = self.dashboard()
+            self.cut((x - 24, selected[1] - 40, w + 36, bottom - selected[1] + 60))
+            time.sleep(2.8)
+            self.caption("Agents", "Jump to Claude Code.")
+            self.cut()
             self.key("Enter", "Enter")
-            time.sleep(0.3)
-            self.cut(asked)
-            time.sleep(1.1)
+            time.sleep(0.6)
+            self.cut((0, 0, 970, 380))
+            time.sleep(2.4)
 
-            self.caption("Waiting", "Set a session aside with why you stopped.")
+            self.caption("Waiting", "See why you set a session aside.")
             self.command("waiting", "Ctrl", "Alt", "W")
-            self.cut(dash)
+            self.cut(self.dashboard_top())
             time.sleep(1.8)
             # The first row is the one back on you: its check passed while you were away.
-            self.caption("Waiting", "Code watches the wait and brings it back to you.")
+            self.caption("Waiting", "Find out what changed.")
             self.key("Space", "Space")
-            time.sleep(2.4)
+            time.sleep(2.6)
             self.key("Space", "Space")
             time.sleep(0.4)
 
             self.caption("Usage", "No surprise limits.")
-            self.command("usage", "Ctrl", "Alt", "U")
+            self.command("usage", "Ctrl", "Alt", "P")
+            dash = self.dashboard_top()
             self.cut(dash)
-            time.sleep(2.0)
+            time.sleep(2.2)
 
             self.caption("Settings", "Every option, one search away.")
-            x, y, w, h = self.find(cog)
-            self.cut(dash_foot)
+            # The status bar's Settings segment, its rightmost clickable one.
+            x, y, w, h = max((e["rect"] for e in self.layout() if e["visible"]
+                              and re.search(r"sf-st-r>div\.sf\.sf-seg\.sf-act[.a-z-]*$", e["path"])), key=lambda r: r[0])
+            self.cut((dash[0], y - 380, dash[2], 420))
             self.pointer = (x + w / 2 - 180, y + h / 2 - 170)
             self.glide(x + w / 2, y + h / 2, 600)
             time.sleep(0.25)
@@ -734,30 +871,31 @@ class Take:
             # content, whose hover shows a drag handle.
             self.event("hide", surface="desktop")
             self.ctl("move", "4", str(self.size[1] - 4))
-            self.wait_shown(r"sf-prefs\.sf-act\.sf-window$")
-            self.cut()
+            prefs = self.wait_shown(r"sf-prefs\.sf-act\.sf-window$")
+            # The search field and the first matches, not the empty lower half.
+            self.cut((prefs[0] - 10, prefs[1] - 10, prefs[2] + 20, prefs[3] * 0.62))
             self.type("combined")
-            time.sleep(0.7)
+            time.sleep(0.9)
             self.key("ArrowDown", "↓")
             time.sleep(0.5)
             self.key("Space", "Space")
-            time.sleep(1.2)
+            time.sleep(1.4)
             self.key("Escape", "Esc")
             time.sleep(0.3)
             self.key("Escape", "Esc")
             time.sleep(0.6)
 
             self.caption("History", "Closed one by mistake? Bring it back.")
-            # Its own key: → from Agents now lands on Waiting, which sits between them.
             self.command("history", "Ctrl", "Alt", "H")
-            self.cut(dash)
-            time.sleep(1.2)
+            self.cut(self.dashboard_top())
+            time.sleep(1.6)
+            # Pull back first: the restored session opens in a tab of its own.
+            self.cut()
             self.key("Enter", "Enter")
             self.restored([exited])
-            self.cut()
-            time.sleep(0.6)
+            time.sleep(1.2)
 
-            self.caption("Sterna for Tern", "Never leave the keyboard.")
+            self.caption("Sterna for Tern", "Pick up where you left off.")
             self.cut(scene="wide")
             time.sleep(2.6)
         finally:
@@ -804,11 +942,7 @@ class Take:
         mine = str(self.work)
         sockets = {f"TERN_PANE_SOCKET={self.daemon_sock}", f"TERN_DAEMON_SOCKET={self.daemon_sock}"}
         # `uv run film/take_tern.py WORK` names WORK too.
-        spare, pid = set(), os.getpid()
-        while pid > 1 and pid not in spare:
-            spare.add(pid)
-            status = Path(f"/proc/{pid}/status").read_text()
-            pid = int(re.search(r"^PPid:\s*(\d+)", status, re.M).group(1))
+        spare = set(process_chain(os.getpid()))
         for proc in Path("/proc").iterdir():
             if not proc.name.isdigit() or int(proc.name) in spare:
                 continue
@@ -827,7 +961,5 @@ class Take:
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--refresh"]:
         refresh(Path(sys.argv[2]))
-    elif sys.argv[1:2] == ["--pane"]:
-        pane(Path(sys.argv[2]), sys.argv[3], "--resumed" in sys.argv[4:])
     else:
         Take(Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/sterna-film-tern").resolve()).run()

@@ -19,7 +19,7 @@
 - Open Usage, Agents, Waiting or History in the full dashboard from the sidebar footer.
 - Session cards and the Waiting tab ask for confirmation before stopping waits.
 
-- The session card lists the links shared in the session, a GitHub issue's with its title and state.
+- The session card lists shared links and shows the title and state of each GitHub issue.
 - Opening a session card writes a fresh recap when omp's is missing or out of date.
 - An open session card writes a new recap after three more prompts, once the agent is idle.
 - With `TYPESAFE_API_KEY` set, idle sessions show labels such as `your call` and `to commit`.
@@ -36,6 +36,10 @@
 - omp shows each set-aside tool call and its result as one readable line.
 - Tern tints working, blocked and waiting rows again, and the session card's outcome banner.
 - The agent list keeps updating after the dashboard closes.
+
+### Docs
+
+- The Tern demo shows how to preview a session and switch projects from the sidebar.
 
 ## 2.0.1 (2026-12-10)
 

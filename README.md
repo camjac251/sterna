@@ -4,11 +4,24 @@
 
 # Sterna
 
-A [Tern](https://stencil.so/tern) extension for working with coding agents. It
-lists every Claude Code, Codex, OpenCode, pi and omp session you have running
-or closed, lets you set a session aside with a sentence about what it waits
-for, and puts your AI provider usage in Tern's widget bar. It runs on Linux,
-macOS and Windows.
+Sterna puts a compact session switcher beside your [Tern](https://stencil.so/tern)
+panes. While one agent works, hover over another to read where it left off.
+Click to jump to its pane. The sidebar stays open and shows the new session's
+branch, recap and next step.
+
+![Open the sidebar with Ctrl+Alt+E, preview a session, switch projects, then search the dashboard and restore a closed session](docs/tern.gif)
+
+[Install Sterna](#install) · [Session sidebar](#session-sidebar) ·
+[Keyboard shortcuts](#keyboard-shortcuts) · [Watch the MP4](docs/tern.mp4)
+
+With the [omp extension](#omp-extension-set-aside-sessions), an agent that
+waits on a review, a long job or a rollout no longer needs you watching. Close
+the tab and it comes back when the event arrives, or leave it open and it
+carries on by itself. [Watch the omp demo](docs/waiting.mp4).
+
+Sterna tracks omp, Claude Code, Codex, OpenCode and pi on Linux, macOS and
+Windows. Search running and closed sessions and check provider limits in
+Tern's widget bar.
 
 A KDE Plasma 6 widget shows the same agents, history and usage in your panel.
 It's optional: use it beside Tern, or on its own if you work in other
@@ -22,9 +35,7 @@ CodexBar AgentView (`codexbar-agentview`); *Sterna* is the Latin name of the
 tern genus.
 
 [What it does](#what-it-does) · [Tern extension](#tern-extension) ·
-[Works well with](#works-well-with) · [Install](#install) ·
-[Shortcuts](#keyboard-shortcuts) · [Plasma widget](docs/plasma.md) ·
-[Update](#update)
+[Works well with](#works-well-with) · [Update](#update)
 
 ## What it does
 
@@ -85,7 +96,10 @@ it finds.
 
 ### Set sessions aside
 
-For the sessions you leave and come back to later.
+Press `Ctrl+Alt+I` in an omp session to see its recap, shared links and
+GitHub issues, even if you never set it aside. For a set-aside session,
+the card tells you whether you can close the pane or park it. If the agent
+is still working, choose **Close when done** to close the pane once it's safe.
 
 - **Set sessions aside without losing why.** Write one sentence about why you
   stopped and say what the session waits for: a pull request, a release, a
@@ -125,12 +139,14 @@ from, credentials and Meridian.
 
 ## Tern extension
 
-![The Tern extension: usage rings and agent counts in the widget bar, the dashboard opened with Ctrl+Alt+A, filtering by typing, a peek, jumping to the session's pane, the Waiting tab with sessions set aside and a peek at the one back on you, the Usage tab, the Settings search, and one closed session brought back from History](docs/tern.gif)
-
 <details>
 <summary>Screenshots</summary>
 
 ![Tern widget bar: the combined Claude usage ring, the Claude 7d graph, the combined Codex graph, agent counts, sessions back on you and the Claude widget's details](docs/tern/widget-bar.png)
+
+| omp | Claude Code |
+| :---: | :---: |
+| [![omp and the webhook review](docs/tern/omp.png)](docs/tern/omp.png) | [![Claude Code and the query review](docs/tern/claude.png)](docs/tern/claude.png) |
 
 | Usage | Agents | Waiting | History | Settings |
 | :---: | :---: | :---: | :---: | :---: |
@@ -138,7 +154,8 @@ from, credentials and Meridian.
 
 </details>
 
-The films and screenshots use made-up accounts and sessions.
+The Tern demo shows the actual omp, Codex and Claude Code interfaces.
+The conversations, agent states and account readings are fictional.
 
 ### Widget bar (Tern)
 
@@ -254,8 +271,8 @@ Install Sterna (https://github.com/materemias/sterna) on this machine.
    missing instead of working around it.
 3. Clone it to ~/code/sterna (ask me if I want a different place). The
    Tern extension runs from the checkout, so it stays there.
-4. From the checkout, run `tern plugin link tern`. Ask me which widgets I want before
-   changing Tern's widget bar: `tern ctl widgets set` replaces the whole bar.
+4. From the checkout, run `tern plugin link tern`. Ask me which widgets I want
+   before changing Tern's widget bar: `tern ctl widgets set` replaces it.
 5. If omp is installed, run `python3 contents/scripts/install_integration.py --omp-extension`
    (`py -3` instead of `python3` on Windows).
 6. On Linux with KDE Plasma 6, ask whether I want the Plasma widget. If I do, build and
@@ -266,7 +283,7 @@ Then ask whether I also want tern-awui, omp-stretch or omp-compact
 (the "Works well with" section) and install the ones I pick, following their READMEs.
 ```
 
-### Tern extension
+### Tern extension install
 
 Clone the repository and link the extension:
 
@@ -472,12 +489,19 @@ or `python-hypothesis` on Arch, which already has the system timezone database).
 Build and test with `cmake -S . -B build -DSTERNA_BUILD_TESTS=ON`,
 `cmake --build build` and `ctest --test-dir build`, and run the Python tests
 with `python tests/run.py` (parallel, slowest tests first; `-j N` sets the
-workers, `--durations N` lists the slowest, names narrow it). Re-render the films with
-`uv run film/take_kde.py && uv run film/compose.py kde`, or `take_tern.py` and
-`compose.py tern`, or `take_waiting.py` and `compose.py waiting`; the Tern takes
-open a window on a scratch daemon for about a minute. Re-shoot the Tern screenshots
-in `docs/tern/` with `headless-gui -- uv run film/shoot_tern.py`, on the same kind of
-scratch daemon.
+workers, `--durations N` lists the slowest, names narrow it).
+
+The Tern captures use a private daemon and a scratch home. The main demo
+and screenshots need Linux, Bubblewrap and the `tern`, `omp`, `codex` and
+`claude` binaries on `PATH`. Each client resumes a fictional transcript
+without network access. The Waiting demo uses omp with a local scripted model.
+
+```sh
+uv run film/take_kde.py && uv run film/compose.py kde
+headless-gui -- uv run film/take_tern.py && uv run film/compose.py tern
+headless-gui -- uv run film/take_waiting.py && uv run film/compose.py waiting
+headless-gui -- uv run film/shoot_tern.py
+```
 
 ## License
 

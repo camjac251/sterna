@@ -408,9 +408,10 @@ its meaning:
   Waiting tab list them under **On you**, each with what came and, for "ran,
   take a look", the start of the agent's last message, so you can read it
   before pressing Seen.
-- **Stop** ends waits still watched: `×` beside one wait on the card ends that
-  one, and **Stop N waits…** ends all of them after a second press. Stopping a
-  step never starts the step chained after it: the steps behind it stop too.
+- **Stop** ends a wait after confirmation. Use `×` beside one wait on the
+  card or stop all the session's waits at once. In the
+  [sidebar](../README.md#session-sidebar), confirm in the header or press
+  `Esc` to cancel. Stopping a step also stops the steps chained after it.
 
 Each shows in "Since set aside" as `Seen: …` or `Stopped: …`. On a session set
 aside for later, closing the last wait also unpins it.
@@ -420,8 +421,8 @@ not. It opens by itself the first time you focus a session whose wait fired,
 and on demand with `Ctrl+Alt+I`, a click on the row above the composer or on
 the status segment, or `Shift+Enter` in the dashboard. It shows your sentence,
 the folder, branch and model, the session's pull requests with their state,
-the last eight links shared in the conversation (a GitHub issue's with its
-title and state), its waits, what happened
+the last eight links shared in the conversation (including the title and
+state of each GitHub issue), its waits, what happened
 since you set it aside (each line with its time), the next step, and the
 latest recap of the session with the time it was written. When omp's recap is
 missing or older than the session's later turns, opening the card writes a

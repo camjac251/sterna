@@ -4,10 +4,10 @@
 # dependencies = ["pillow"]
 # ///
 """Shoots the README's Tern screenshots into docs/tern/: the widget bar with the Claude widget's
-details, then the dashboard zoomed to fill the window on each tab (Usage, Agents, Waiting with a
+details, the sidebar, then the dashboard zoomed to fill the window on each tab (Usage, Agents, Waiting with a
 row's details open, History) and the Settings dialog over it.
 
-It runs take_tern.py's world (scratch HOME, private Tern daemon, stand-in agents, fixture
+It runs take_tern.py's world (scratch HOME, private Tern daemon, native clients, fixture
 agents.json and usage, three sessions set aside) in a 1160x900 window; Usage grows the window to
 fit its providers. Toasts are hidden so none covers a shot. WORK keeps the raw shots and their
 layout JSON; the next run replaces it.
@@ -33,7 +33,7 @@ DOCS = base.REPO / "docs/tern"
 COMMAND = "plugin.sterna."
 # The dashboard's tab strip, in this order, and the Settings dialog over it.
 TABS = ["usage", "agents", "waiting", "history"]
-TAB = r"sf-tabs\.kit-tabs>div\.kit-tab\.sf-tab[.a-z-]*$"
+TAB = r"sf-tabs\.kit-tabs>button\.kit-tab\.sf-tab[.a-z-]*$"
 PREFS = r"sf-prefs\.sf-act\.sf-window$"
 # Usage's provider cards, and the status bar and key hints docked under them.
 CARD = r"sf-region\.sf-main[.a-z-]*>div\.sf\.sf-card[.a-z-]*$"
@@ -47,12 +47,6 @@ USAGE_GAP = 48
 
 class Shots(base.Take):
     size = (1160, 900)
-
-    def prepare(self):
-        super().prepare()
-        # The tick that brings the passed check back on you toasts; a toast would cover a shot.
-        with open(self.work / "film.css", "a") as css:
-            css.write("div.toast { display: none !important; }\n")
 
     def visible(self, pattern: str) -> list[list[float]]:
         return [e["rect"] for e in self.layout()
@@ -138,6 +132,19 @@ class Shots(base.Take):
         self.tern("focus", str(self.tabs["atlas"]))
         time.sleep(2.5)
         self.widget_bar()
+        # Leave room for both terminals beside the sidebar without reflowing their text.
+        self.ctl("resize", str(base.SIZE[0]), str(self.height))
+        self.tern("focus", str(self.panes[base.SESSIONS[1]["id"]][1]))
+        self.ctl("plugins", "run", COMMAND + "sidebar")
+        self.wait_shown(r"button\.rail-row\.rail-selected$")
+        self.wait_shown(r"button\.rail-stop$")
+        self.save(self.snap("sidebar"), "sidebar")
+        for project, client in (("beacon", "omp"), ("harbor", "claude")):
+            self.tern("focus", str(self.tabs[project]))
+            self.save(self.snap(client), client)
+        self.ctl("plugins", "run", COMMAND + "sidebar")
+        self.resize(self.height)
+        self.tern("focus", str(self.tabs["atlas"]))
 
         self.open_dashboard()
         # The first row is selected, its buttons open under it.

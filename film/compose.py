@@ -280,6 +280,18 @@ def union(rects):
     return (x0, y0, x1 - x0, y1 - y0)
 
 
+def inside(shot: tuple[float, float, float], bounds: tuple[float, float, float, float]) -> tuple[float, float, float]:
+    """Slides a close-up's view back over the screen, so it never shows past the screen's edge."""
+    cx, cy, zoom = shot
+    x, y, w, h = bounds
+    half_w, half_h = card_w / zoom / 2, card_h / zoom / 2
+    if half_w * 2 < w:
+        cx = min(max(cx, x + half_w), x + w - half_w)
+    if half_h * 2 < h:
+        cy = min(max(cy, y + half_h), y + h - half_h)
+    return (cx, cy, zoom)
+
+
 def on(scene: dict) -> list[Device]:
     return [*devices.values()] if scene["scene"] == "wide" else [devices[scene["scene"]]]
 
@@ -291,7 +303,7 @@ def shot_for(scene: dict) -> tuple[float, float, float]:
         return framing(union([d.body_world() for d in devices.values()]), scene.get("fill", 0.86), drop=24)
     device = devices[scene["scene"]]
     if "rect" in scene:
-        return framing(device.screen_world(scene["rect"]), scene.get("fill", 0.92))
+        return inside(framing(device.screen_world(scene["rect"]), scene.get("fill", 0.92)), device.screen_world())
     return framing(device.screen_world(), scene.get("fill", 0.9))
 
 
@@ -463,9 +475,12 @@ def pressed_keys(image: Image.Image, t: float):
 
 
 def text_layer(image: Image.Image, cap: dict, alpha: float, dy: float, eyebrow_alpha: float):
-    d = ImageDraw.Draw(image, "RGBA")
+    # Pillow ignores a text fill's alpha when drawing on an RGB image, so fades go through a layer.
+    layer = Image.new("RGBA", (W, CARD_BOX[1]), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
     d.text((W / 2, 52), cap["eyebrow"], font=EYEBROW, fill=(*INK, round(255 * eyebrow_alpha)), anchor="mm")
     d.text((W / 2, 106 + dy), cap["headline"], font=HEADLINE, fill=(*INK, round(255 * alpha)), anchor="mm")
+    image.paste(layer, (0, 0), layer)
 
 
 def headline(image: Image.Image, t: float):
@@ -490,11 +505,13 @@ def outro_pill(image: Image.Image, t: float):
     if last["scene"] != "wide" or len(scenes) < 2 or t < last["t"] + TRANSITION_MS * 0.7:
         return
     q = ease_out((t - last["t"] - TRANSITION_MS * 0.7) / 600)
-    d = ImageDraw.Draw(image, "RGBA")
+    layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
     w = d.textlength(LINK, font=PILL_FONT) + 56
     cy = CARD_BOX[1] + 46 + 10 * (1 - q)
     d.rounded_rectangle((STAGE_MID - w / 2, cy - 23, STAGE_MID + w / 2, cy + 23), radius=23, fill=(*BLUE, round(255 * q)))
     d.text((STAGE_MID, cy), LINK, font=PILL_FONT, fill=(255, 255, 255, round(255 * q)), anchor="mm")
+    image.paste(layer, (0, 0), layer)
 
 
 MUTED = (110, 110, 115)

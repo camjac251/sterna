@@ -7,6 +7,11 @@ pane or terminal. History (`Ctrl+Alt+H`) shows what closed: what a reboot
 interrupted, what exited recently, and any older omp or Claude Code session,
 each one click from running again.
 
+For a quick switch within the current Tern window, use the
+[session sidebar](../README.md#session-sidebar) (`Ctrl+Alt+E`). Hover to
+preview a session without leaving your pane. Click to switch. Unlike the
+dashboard, the sidebar stays open when you return to the terminal.
+
 ![Tern's Agents tab](tern/agents.png)
 
 - [Agents](#agents)
@@ -67,6 +72,10 @@ eye switch in Plasma, does the same.
 - **Who needs you.** Tern's Coding agents widget counts blocked, working and
   idle agents, in Tern and outside it. Plasma alerts when agents wait for
   input (off by default).
+- **Idle omp sessions.** With `TYPESAFE_API_KEY` set in Tern, the Agents
+  list and session card can flag a decision or unfinished work, such as
+  `your call` or `to commit`. [How labels work](session-lifecycle.md#coming-back)
+  explains when Sterna sends the last prompt and reply to TypeSafe.
 
 ## History
 
@@ -76,8 +85,9 @@ eye switch in Plasma, does the same.
   reboot, in desktop order, until it runs again. **Restore all** brings them
   back one by one: kitty sessions on their saved desktop, Tern sessions as
   tabs. Tern's Sessions to restore widget counts them.
-- **Recently closed.** The last 100 sessions that exited (set in Settings; up
-  to 1000 are kept), each with
+- **Recently closed.** History shows the last 100 sessions that exited by
+  default. In Tern, change this under **Settings → Agents → History**
+  (10 to 1000). Each session has
   **Launch** and a copyable resume command. omp and Claude Code sessions that
   closed while nothing watched, or before you installed this, come from their
   prompt history (`~/.omp/agent/history.db`, `~/.claude/history.jsonl`) while
@@ -119,6 +129,7 @@ running in kitty, VS Code and other hosts.
 | Key | Action | Where |
 | --- | --- | --- |
 | `Super+A` | Open the popup on Agents | Plasma |
+| `Ctrl+Alt+E` | Toggle the session sidebar | Tern |
 | `Ctrl+Alt+A` | Open the dashboard on Agents; pressed again on the focused Agents tab, close it | Tern |
 | `Ctrl+Alt+H` | Open the dashboard on History; pressed again on the focused History tab, close it | Tern |
 | `↑` / `↓` | Select a row | Both |

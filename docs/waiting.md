@@ -1,17 +1,19 @@
 # Set sessions aside
 
-You leave coding-agent sessions all the time. A pull request needs a review, a
-deploy has to finish, a colleague owes you an answer, or the task is big and
-deserves a free afternoon. A day later you're back at a pane with no idea why
-you stopped or what was supposed to happen next.
+Agents spend a lot of time waiting on things nobody can time: a review on a
+pull request, a 40-minute migration, a rollout that needs a daily look, a
+colleague's answer. Until now you left the session open and kept checking it.
 
-Setting a session aside fixes that. You write one sentence about why you left,
-say what the session waits for, and optionally give it a prompt to run when the
-wait is over. Code watches the wait, not a model, so no tokens are spent until
-something happens. When it does, the session gets your prompt (Tern reopens it
-if you closed it), and a card tells you what happened while you were away.
+Setting a session aside hands the waiting to code. You write one sentence about
+why, say what the session waits for, and optionally give it a prompt to run
+when the wait is over. Code watches the wait, not a model, so no tokens are
+spent until something happens. Close the tab and Tern reopens it when the event
+arrives, or leave it open and the agent carries on by itself. Either way a card
+tells you what happened while you were away.
 
-![One use case at a time, each explained beside the screen. It opens on the problem: sessions left open because they wait on something, tabs piling up, and each switch back costing context. Then, asked in plain words, the agent babysits a pull request, sets a check on a migration (the strip's closable badge is ringed, and the session is closed with Ctrl+Shift+W), and repeats a fleet check daily for a week; a task is put off with /wait later. Then the Waiting tab, Snooze session, a review landing on the PR that the agent fixes while parked until the PR is ready and then merged, and the migration finishing, which reopens the closed session so the agent can report. Last, the strip above the composer and the session card, each ringed and explained](waiting.gif)
+![Three agents wait on a pull request review, a migration and a daily fleet check. Their tabs close or park. An hour later the review lands and the parked agent fixes it. The migration finishes and Tern reopens its closed session to report.](waiting.gif)
+
+[Watch the full-size video](waiting.mp4)
 
 You don't have to learn any of this to use it. The agent has the same toolkit
 as a tool, so "babysit the PR you just opened" or "check every morning whether
@@ -293,9 +295,10 @@ A wait ends by hand in one of two ways, and each button means one thing:
 
 - **Seen** says you've read what came. It appears only when something is on
   you, and closes exactly those waits.
-- **Stop** ends a wait that's still watched: `×` beside one wait, or
-  **Stop N waits…** for all of them after a second press. Stopping a step also
-  stops the steps chained behind it.
+- **Stop** ends a wait, including any steps chained behind it. On the session
+  card, use `×` beside one wait or **Stop N waits…** for all of them. The
+  Waiting tab, card and sidebar ask you to confirm. In the sidebar the question
+  appears at the top, so you can keep typing in the terminal.
 
 Two kinds of snooze, for two different things:
 
@@ -323,6 +326,12 @@ whether that's safe, with the same words:
 
 Parking only takes the pane out of its tab, so it's always safe.
 
+The session card and sidebar offer **Close session** when the pane is safe
+to close and **Park session** when it isn't. If only the agent's current turn
+keeps it open, choose **Close when done**. Sterna checks again when the turn
+ends and closes the pane only if it's safe. Choose **Keep open** to cancel.
+**Close** on the card dismisses just the card.
+
 Waits survive restarts. After a reboot they pick up once Tern starts: a time
 that passed fires, checks poll again, and a prompt whose turn the reboot cut
 off is sent once more with a note to check what was already done. If nothing
@@ -331,15 +340,16 @@ shows `Waits not checked since …`.
 
 ## Coming back
 
-- **The session card** floats over the pane. It opens by itself the first time
-  you focus a session whose wait fired, and on demand with `Ctrl+Alt+I` or a
-  click on the row above the composer, on any omp session, set aside or not.
-  It shows your sentence, what the session waits for, what happened since you
-  left it with times, the next step, a recap of the session (written fresh
-  when omp's is out of date), the links shared in it and its pull requests
-  with their state. Its buttons do Seen, Stop, Snooze and Retry, Close
-  session or Park session when its close verdict allows it, and Close when
-  done while the agent's turn is all that keeps it open.
+- **The session card** appears over the pane the first time you focus it
+  after a wait fires. Press `Ctrl+Alt+I` to read the full card, or click
+  the strip above the composer. You can also open a card for an omp session
+  you haven't set aside. It shows the report, your note, a timeline and the
+  next step. It lists pull requests and links shared in the conversation.
+  GitHub issue links include the issue title and state.
+- **The session sidebar** (`Ctrl+Alt+E`) keeps the focused pane's waits,
+  recap and links beside the conversation. Use **Set aside…** to add a wait,
+  **Session card** for the full report or **Waiting** at the bottom to see all
+  sessions.
 - **The Waiting tab** (`Ctrl+Alt+W`) lists every set-aside session by group.
   Each row says whether the session is `running`, `parked`, `closed` or
   `elsewhere`, and typing filters by title, sentence, project, wait or state.
@@ -355,6 +365,16 @@ shows `Waits not checked since …`.
   shows the same groups and sends a push notification when a session comes
   back to you. You can snooze, mark Seen or stop a wait from there.
 
+Checking a wait costs no model tokens. Opening the card can use some: if
+omp's recap is missing or out of date, Sterna asks omp's small model for a
+fresh one. Leave the card open and it updates again after three more prompts,
+once the agent is idle.
+
+With `TYPESAFE_API_KEY` set, Sterna also sends the first 2,000 characters
+of your latest request and the last 4,000 of the agent's reply to TypeSafe
+for labels such as `your call` or `to commit`. Leave the key unset to skip
+these labels.
+
 ## Keyboard shortcuts
 
 ### Anywhere in Tern
@@ -363,7 +383,8 @@ shows `Waits not checked since …`.
 |---|---|
 | `Ctrl+Alt+B` | Set the focused session aside. On an omp pane it opens omp's own menu above the composer, which starts with the session's current waits (Seen, Stop or Snooze 1d for each); on other panes, Tern's shorter menu |
 | `Ctrl+Alt+W` | Open or close the Waiting tab |
-| `Ctrl+Alt+I` | Open or close the focused session's card |
+| `Ctrl+Alt+I` | Open the focused session's card, expand a preview or close the full card |
+| `Ctrl+Alt+E` | Show or hide the session sidebar |
 | `Ctrl+Alt+A` / `Ctrl+Alt+P` / `Ctrl+Alt+H` | The dashboard's Agents, Usage and History tabs |
 
 ### In omp
@@ -385,15 +406,15 @@ menu teaches the short form.
 
 | Key | Does |
 |---|---|
-| `↑` / `↓` | Select a session |
+| `↑` / `↓`, `Home` / `End` | Select the previous, next, first or last session |
 | Typing | Filter; `parked` or `closed` lists those |
-| `Space` | Details: your sentence, the waits, what happened since, the next step, the recap |
+| `Space` | With the filter empty, show or hide details: your sentence, the waits, what happened since, the next step, the recap |
 | `Enter` | Open the session in its own tab, or resume a closed one |
-| `Shift+Enter` | The session card |
+| `Shift+Enter` | Open the session card when the row offers **Card** |
 | `Delete` | Seen, when something is on you |
-| `+` | Snooze 1d the wait that's on you |
+| `+` | With the filter empty, snooze the wait that's on you for one day |
 | `F4` | Snooze session… |
-| `F2` | Edit what it waits for, in your words |
+| `F2` | Set or edit a manual wait in your own words |
 | `F5` | Retry a wait whose checks kept failing (when shown) |
 | `←` / `→` | Other dashboard tabs |
 | `Esc` | Clear the filter, then close |

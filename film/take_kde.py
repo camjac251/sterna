@@ -22,11 +22,14 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import uuid
 from datetime import datetime, timezone
 from multiprocessing import Pool
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
+
+from demo_models import CLAUDE_MODEL, CODEX_MODEL
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tests"))
@@ -37,7 +40,9 @@ WORK = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/sterna-film-kde").resolv
 SCREEN = (1280, 720)
 DPR = 1.5
 PANEL_H = 44
-POPUP = (480, 560)
+# The popup's height leaves its framing (popup, panel, a margin) inside the 16:9 desktop at the
+# card's aspect, so no shot shows past the screen's left edge.
+POPUP = (480, 520)
 # Camera moves change every pixel and cost the GIF most of its bytes, so they stay short.
 TRANSITION_MS = 1100
 
@@ -77,37 +82,52 @@ RECENT = [
 ]
 
 
+def film_id(n):
+    """A fixed session id that reads like a real one."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"https://example.com/sterna-film/{n}"))
+
+
+def resume_command(provider, cwd, session_id):
+    command = "codex resume" if provider == "codex" else f"{provider} --resume"
+    return f"cd -- {cwd} && {command} {session_id}"
+
+
 def film_fixture():
     data = rs.fixture()
     agents = data["agentSnapshot"]["agents"]
-    for agent, (minutes, recent) in zip(agents, RECENT, strict=True):
+    for n, (agent, (minutes, recent)) in enumerate(zip(agents, RECENT, strict=True), 1):
+        agent["sessionId"] = film_id(n)
+        # Keep the two non-omp sessions shown in the staged terminal windows.
+        if agent["windowTitle"] not in ("Review cache invalidation", "Review webhook errors"):
+            agent["provider"] = "omp"
+        agent["resumeCommand"] = resume_command(agent["provider"], agent["cwd"], agent["sessionId"])
         agent["stateChangedAt"] = NOW_MS - minutes * MIN
         agent["recent"] = recent
 
     def ended(n, folder, title, provider, model, closed_by, minutes_ago, recent, desktop=None):
-        session_id = f"00000000-0000-4000-8000-{n:012d}"
-        command = f"codex resume {session_id}" if provider == "codex" else f"{provider} --resume {session_id}"
-        row = {"provider": provider, "sessionId": session_id, "cwd": f"/workspace/{folder}", "windowTitle": title,
+        session_id = film_id(n)
+        cwd = f"/workspace/{folder}"
+        row = {"provider": provider, "sessionId": session_id, "cwd": cwd, "windowTitle": title,
                "state": "idle", "model": model, "host": "kitty", "closedBy": closed_by,
-               "lastSeenAt": NOW_MS - minutes_ago * MIN, "resumeCommand": f"cd -- /workspace/{folder} && {command}",
+               "lastSeenAt": NOW_MS - minutes_ago * MIN, "resumeCommand": resume_command(provider, cwd, session_id),
                "recent": recent}
         if desktop:
             row["desktop"] = desktop
         return row
 
     data["agentSnapshot"]["history"] = [
-        ended(101, "atlas", "Tune image cache", "claude", "claude-sonnet-5", "reboot", 300,
+        ended(101, "atlas", "Tune image cache", "omp", CLAUDE_MODEL, "reboot", 300,
               turns(("user", "Cap the image cache at 200 MB."), ("assistant", "Capped. The oldest entries go first.")), "1"),
-        ended(102, "harbor", "Draft release notes", "codex", "gpt-6.1-sol", "reboot", 310,
+        ended(102, "harbor", "Draft release notes", "omp", CODEX_MODEL, "reboot", 310,
               turns(("user", "Draft notes for 2.4."), ("assistant", "The draft lists the upload fixes and the new export scope.")), "2"),
-        ended(103, "beacon", "Map flaky tests", "omp", "gpt-6.1-sol", "reboot", 320,
+        ended(103, "beacon", "Map flaky tests", "omp", CODEX_MODEL, "reboot", 320,
               turns(("user", "Which tests fail at random?"), ("assistant", "Three, all waiting on the same mock clock.")), "2"),
-        ended(104, "atlas", "Fix keyboard navigation", "codex", "gpt-6.1-sol", "exit", 40,
+        ended(104, "atlas", "Fix keyboard navigation", "omp", CODEX_MODEL, "exit", 40,
               turns(("user", "Keep selection on the same session when the list changes."),
                     ("assistant", "Selection now follows session identity, not the row index."))),
-        ended(105, "harbor", "Rename config keys", "claude", "claude-sonnet-5", "exit", 130,
+        ended(105, "harbor", "Rename config keys", "claude", CLAUDE_MODEL, "exit", 130,
               turns(("user", "Rename the retry keys to snake case."), ("assistant", "Renamed, with the old keys still read once."))),
-        ended(106, "beacon", "Bump lint rules", "omp", "gpt-6.1-sol", "exit", 220,
+        ended(106, "beacon", "Bump lint rules", "codex", CODEX_MODEL, "exit", 220,
               turns(("user", "Turn on the unused-import rule."), ("assistant", "On, and the 14 offenders are fixed."))),
     ]
     return data
@@ -138,7 +158,7 @@ def box(rows, width=60, color=DIM):
 
 CODEX = [
     [">_ OpenAI Codex", FG, True],
-    ["   model gpt-6.1-sol · directory /workspace/atlas", DIM, False],
+    [f"   model {CODEX_MODEL} · directory /workspace/atlas", DIM, False],
     ["", FG, False],
     ["› Does a failed refresh keep the last good result?", FG, True],
     ["", FG, False],
@@ -153,7 +173,7 @@ CODEX = [
     ["◦ Working (32s · esc to interrupt)", DIM, False],
 ]
 OMP = [
-    [" omp · harbor · claude-opus-5-5", BLUE, True],
+    [f" omp · harbor · {CLAUDE_MODEL}", BLUE, True],
     ["", FG, False],
     [" ❯ Why do large uploads retry three times?", FG, True],
     ["", FG, False],
@@ -198,9 +218,11 @@ TERMS = [
     {"desktop": 1, "x": 70, "y": 30, "w": 680, "h": 590, "icon": "kitty", "title": "✳ Review webhook errors", "lines": CLAUDE},
 ]
 
-# Where each restored session's window opens: sessionId suffix -> (x, y). Windows open on their saved
-# desktop, or on the current one (the second) when the row has none.
-RESTORED_AT = {101: (420, 70), 102: (110, 80), 103: (170, 150), 104: (230, 220)}
+# Where each restored session's window opens, by title, low enough that the popup's framing shows
+# its title bar. Windows open on their saved desktop, or on the current one (the second) when the
+# row has none.
+RESTORED_AT = {"Tune image cache": (420, 70), "Draft release notes": (110, 170), "Map flaky tests": (170, 240),
+               "Fix keyboard navigation": (230, 310)}
 MARK = {"claude": "●", "codex": "•", "omp": "⏺"}
 
 
@@ -208,8 +230,7 @@ def restored_terms(history):
     """A window for each session the film restores, showing its resumed conversation."""
     out = []
     for row in history:
-        n = int(row["sessionId"][-12:])
-        if n not in RESTORED_AT:
+        if row["windowTitle"] not in RESTORED_AT:
             continue
         lines = [[row["resumeCommand"].split(" && ")[-1][:52], DIM, False], ["", FG, False]]
         for turn in row["recent"]:
@@ -219,7 +240,7 @@ def restored_terms(history):
             for i, text in enumerate(wrapped):
                 lines.append([(prefix if i == 0 else " ") + " " + text, FG, user])
             lines.append(["", FG, False])
-        x, y = RESTORED_AT[n]
+        x, y = RESTORED_AT[row["windowTitle"]]
         out.append({"desktop": int(row.get("desktop", "2")) - 1, "x": x, "y": y, "w": 520, "h": 250, "icon": "kitty",
                     "title": row["windowTitle"], "lines": lines, "restores": row["sessionId"]})
     return out
@@ -566,8 +587,9 @@ Window {
             if (k >= 1) stop()
         }
     }
-    function glide(item, ms) {
-        var p = item.mapToItem(window.contentItem, item.width / 2, item.height / 2)
+    // Glides to `item`'s center, or to `fx` of its width when given.
+    function glide(item, ms, fx) {
+        var p = item.mapToItem(window.contentItem, item.width * (fx === undefined ? 0.5 : fx), item.height / 2)
         glider.from = window.pointer
         glider.to = {x: p.x, y: p.y}
         glider.started = now()
@@ -601,12 +623,32 @@ Window {
         var w = h * cardAspect
         return [window.width - w, window.height - h, w, h]
     }
-    // The widget in the panel, with some desktop above it.
-    function trayRect() {
-        var w = compact.width + 420
+    // A rect at the card's aspect, `w` wide, centered on `item` and kept on the screen.
+    function shotAround(item, w) {
+        var p = item.mapToItem(window.contentItem, item.width / 2, item.height / 2)
         var h = w / cardAspect
-        var x = compact.mapToItem(window.contentItem, compact.width / 2, 0).x - w / 2 + 60
-        return [Math.min(x, window.width - w), window.height - h, w, h]
+        return [Math.max(0, Math.min(window.width - w, p.x - w / 2)),
+                Math.max(0, Math.min(window.height - h, p.y - h / 2)), w, h]
+    }
+    // `item`'s rect on the window, in logical pixels.
+    function rectOf(item) {
+        var p = item.mapToItem(window.contentItem, 0, 0)
+        return [p.x, p.y, item.width, item.height]
+    }
+    // The smallest rect at the card's aspect holding `r` with `pad` around it, kept on the screen.
+    function shotOf(r, pad) {
+        var w = Math.max(r[2] + 2 * pad, (r[3] + 2 * pad) * cardAspect)
+        var h = w / cardAspect
+        return [Math.max(0, Math.min(window.width - w, r[0] + r[2] / 2 - w / 2)),
+                Math.max(0, Math.min(window.height - h, r[1] + r[3] / 2 - h / 2)), w, h]
+    }
+    // The popup's header, tabs and the first rows of its list.
+    function popupTopShot() { return shotOf([dialog.x, dialog.y, dialog.width, 250], 10) }
+    // Rings `item` in compose.py; no item clears the ring.
+    function markItem(item) {
+        if (!item) return note({kind: "mark", surface: "desktop"})
+        var p = item.mapToItem(window.contentItem, 0, 0)
+        note({kind: "mark", surface: "desktop", rect: [p.x, p.y, item.width, item.height]})
     }
     function find(item, test) {
         if (test(item)) return item
@@ -680,30 +722,65 @@ Window {
             return 3000
         },
         function() {
+            // Tight on the agent-state dots, with the nearest rings beside them.
             caption("At a glance", "Red means a session needs you.")
-            cut("desktop", trayRect(), 1)
-            return transitionMs + 1500
+            target = find(compact, function(item) {
+                return item.visible && item.modelData && item.modelData.stateKey === "blocked"
+            })
+            if (!target) throw new Error("No blocked count in the panel")
+            cut("desktop", shotAround(target.parent, 240), 1)
+            return transitionMs + 200
         },
-        function() { return glide(compact, 800) + 250 },
-        function() { click(compact); return 500 },
+        function() { markItem(target); return 1800 },
         function() {
+            // Back to the popup's framing before the click opens it, so it opens whole in the shot.
+            markItem(null)
             cut("desktop", popupRect(), 1)
-            return transitionMs + 900
+            return transitionMs + 100
         },
+        function() { return glide(target, 700) + 300 },
+        function() { click(target); return 1300 },
         function() {
             caption("Usage", "No surprise limits.")
             hidePointer()
             press(["←"], Qt.Key_Left)
             return 2500
         },
-        function() { caption("Usage", "Pace marks warn you early."); return 2400 },
+        function() {
+            // The first account bar whose pace projects past its limit, with its pace tick.
+            caption("Usage", "Pace marks warn you early.")
+            target = find(popup, function(item) {
+                return item.visible && item.isComposite === false && item.overPace === true && item.projectedPct > 100
+            })
+            if (!target) throw new Error("No over-pace usage bar")
+            var top = target.mapToItem(dialog, 0, 0).y
+            if (top < 0 || top + target.height > dialog.height) throw new Error("The over-pace bar is scrolled out of the popup")
+            cut("desktop", shotAround(target, 500), 1)
+            return transitionMs + 200
+        },
+        function() {
+            markItem(target)
+            var tick = find(target, function(item) { return item.visible && item.width === 2 && item.radius === 1 })
+            if (!tick) throw new Error("No pace tick on the over-pace bar")
+            // Hovering the bar brings up the tick's tooltip: the projection at reset and when it runs
+            // out. The pointer rests on the bar's empty end, clear of the tick.
+            return glide(tick.parent, 700, 0.85) + 2800
+        },
+        function() {
+            markItem(null)
+            hidePointer()
+            input.mouseMove(window.contentItem, window.width * 0.3, window.height * 0.5)
+            cut("desktop", popupRect(), 1)
+            return transitionMs
+        },
         function() { press(["Esc"], Qt.Key_Escape); root.expanded = false; return 900 },
         function() {
             caption("Keyboard", "Never leave the keyboard.")
             press(["Super", "A"])
             root.expanded = true
             root.requestedTab = "agents"
-            return 2000
+            cut("desktop", popupTopShot(), 1)
+            return Math.max(2000, transitionMs + 300)
         },
         function() { caption("Agents", "Find any session by typing."); press(["R"], "r"); return 300 },
         function() { press(["E"], "e"); return 300 },
@@ -715,21 +792,33 @@ Window {
             press(["Esc"], Qt.Key_Escape)
             return 700
         },
-        function() { press(["Space"], Qt.Key_Space); return 2700 },
+        function() { press(["Space"], Qt.Key_Space); return 500 },
         function() {
-            // Enter would ask the system to focus the session; the film stages the jump instead.
+            // The selected row with its open conversation, once the peek panel has laid out.
+            var row = find(popup, function(item) { return item.visible && item.peekOpen === true })
+            if (!row) throw new Error("No open peek")
+            var top = row.mapToItem(dialog, 0, 0).y
+            if (top < 0 || top + row.height > dialog.height) throw new Error("The peeked row is scrolled out of the popup")
+            cut("desktop", shotOf(rectOf(row), 14), 1)
+            return transitionMs + 1900
+        },
+        function() {
+            // Enter would ask the system to focus the session; the film stages the jump instead. The
+            // camera pulls back to the whole desktop as the popup closes, so it never holds on an
+            // empty close-up.
             caption("Agents", "Jump straight to it.")
             press(["Enter"])
             root.expanded = false
+            cut("desktop")
             return 300
         },
-        function() { desk.current = 1; cut("desktop"); return transitionMs + 1700 },
+        function() { desk.current = 1; return transitionMs + 1400 },
         function() {
             caption("Get it all back", "Restore all after a reboot.")
             press(["Super", "A"])
             root.expanded = true
             root.requestedTab = "agents"
-            cut("desktop", popupRect(), 1)
+            cut("desktop", popupTopShot(), 1)
             return transitionMs
         },
         function() { press(["→"], Qt.Key_Right); return 900 },
@@ -740,9 +829,16 @@ Window {
             if (!target) throw new Error("No Restore all button")
             return glide(target, 700) + 1200
         },
-        function() { click(target); return 2600 },
+        function() { click(target); return 500 },
+        function() {
+            // Pull back to the whole desktop: the restored windows open behind the popup.
+            hidePointer()
+            cut("desktop")
+            return transitionMs + 2000
+        },
         function() {
             caption("Get it all back", "Closed by mistake? Bring it back.")
+            cut("desktop", popupTopShot(), 1)
             var row = find(popup, function(item) {
                 return item.visible && item.modelData && item.modelData.windowTitle === "Fix keyboard navigation"
                     && item.canLaunch !== undefined
@@ -751,9 +847,19 @@ Window {
                 return item.visible && item.icon && item.icon.name === "media-playback-start"
             })
             if (!target) throw new Error("No launch button on the closed session")
-            return glide(target, 700) + 1000
+            return Math.max(transitionMs, glide(target, 900)) + 1000
         },
-        function() { click(target); return 2600 },
+        function() { click(target); return 500 },
+        function() {
+            // To the session's window as it opens. Off the list, so no other row's tooltip comes up
+            // as the launched one leaves it.
+            hidePointer()
+            input.mouseMove(window.contentItem, window.width * 0.3, window.height * 0.85)
+            var term = find(desk, function(item) { return item.spec && item.spec.title === "Fix keyboard navigation" })
+            if (!term) throw new Error("No window for the launched session")
+            cut("desktop", shotOf(rectOf(term), 16), 1)
+            return transitionMs + 2000
+        },
         function() {
             caption("Sterna for KDE Plasma", "Every agent, one keystroke away.")
             hidePointer()
