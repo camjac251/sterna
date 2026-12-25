@@ -4,8 +4,8 @@
 
 ### Fixes
 
-- In a Tern window on another machine, clicking omp's status row opens that host's dashboard on Waiting instead of looking the session up on the wrong machine.
-- Dashboard buttons that need a Tern window on the machine Sterna runs on say so, instead of doing nothing or making Windows offer the Microsoft Store.
+- In a Tern window on another machine, clicking omp's status row opens that host's dashboard on Waiting, or focuses it if already open, instead of looking the session up on the wrong machine.
+- Dashboard buttons that need a Tern window on the machine Sterna runs on say so when that machine has none open, instead of doing nothing or making Windows offer the Microsoft Store.
 
 ## 2.1.0 (2026-12-24)
 

@@ -4141,6 +4141,8 @@ local function waitingRequest(b: Block, request: { [string]: any })
 	tern.kv.set("waitingRequest", request)
 	if store.windowLeads() then
 		b.cx:open("sterna://request")
+	elseif request.error then
+		b.cx:toast("error", "Sterna: focus failed", request.error)
 	else
 		-- No window half here to claim the link: Tern would hand it to the system of the machine the window is on.
 		b.cx:toast("info", "Sterna: not available from this window", "Use a Tern window on the machine Sterna runs on.")

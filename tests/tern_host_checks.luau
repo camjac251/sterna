@@ -258,6 +258,28 @@ do (function()
 		assert(#stop().links == 0, "a closed window's lease counts as none")
 	end)
 
+	check("a failed focus keeps its reason when no window on this machine can take the request", function()
+		fresh("d1")
+		fake.panes = { { pane = 7 } }
+		local function fail(): any
+			fake.runs = {}
+			local b = fakeBlock()
+			b.cx.links = {}
+			function b.cx.open(_, url: string)
+				table.insert(b.cx.links, url)
+			end
+			focusRecord(b, { sessionId = "s", host = "tern", ternPane = 7 })
+			fake.answer(fake.runsOf("sterna_focus.py")[1], { status = 4, stderr = "host=tern: tern focus timed out" })
+			return b.cx
+		end
+		local away = fail()
+		assert(#away.links == 0 and #away.toasts == 1)
+		assert(string.find(tern.json.encode(away.toasts[1]), "tern focus timed out", 1, true), "hid the reason")
+		fake.kv.waitingLeader = { key = "w", expires = os.clock() + 10 }
+		local here = fail()
+		assert(here.links[1] == "sterna://request" and #here.toasts == 0, "the window reports it")
+	end)
+
 	check("job_finished: a failed send is dropped once no wait watches the pane", function()
 		fresh("d1")
 		fake.panes = { { pane = 7 } }

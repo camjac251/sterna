@@ -331,9 +331,9 @@ window attached to WSL:
 
 - Link the extension on both machines. Tern loads the window half only from the
   machine the window is on.
-- Clicking omp's status row there opens the host's dashboard on Waiting.
-  Session cards and the dashboard buttons that change the layout need a window
-  on the machine Sterna runs on.
+- Clicking omp's status row there opens the host's dashboard on Waiting, or
+  focuses it if already open. Session cards and the dashboard buttons that
+  change the layout need a window on the machine Sterna runs on.
 
 ### omp extension (set-aside sessions)
 
